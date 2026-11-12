@@ -566,6 +566,18 @@ class _BudgetPageState extends State<BudgetPage> {
             value: d['date'] as String? ?? today,
           ),
         FieldSpec('note', 'Заметка', value: d['note'] as String? ?? ''),
+        if (type == 'income')
+          FieldSpec(
+            'expected',
+            'Связать с ожидаемым доходом',
+            value: d['expected'] as String? ?? 'none',
+            choices: {
+              'none': 'Без связи',
+              for (final item in b.expectations)
+                item.entity:
+                    '${item.data['date']} · ${rub(item.data['amount'] as int)} · ${b.expectedStatus(item, DateTime.now())}',
+            },
+          ),
       ],
       (v) => repo.change((b) {
         if (op != null && selectedType == 'adjustment') {
@@ -581,6 +593,7 @@ class _BudgetPageState extends State<BudgetPage> {
             to: v['to'],
             id: op?.entity,
             payment: d['payment'] as String?,
+            expected: v['expected'] == 'none' ? null : v['expected'],
           );
         }
       }),
@@ -639,9 +652,24 @@ class _BudgetPageState extends State<BudgetPage> {
         'Дата, ГГГГ-ММ-ДД',
         value: item?.data['date'] as String? ?? today,
       ),
+      if (item != null)
+        FieldSpec(
+          'state',
+          'Ожидание остатка',
+          value: item.data['closed'] == true ? 'closed' : 'open',
+          choices: const {
+            'open': 'Ждать остаток',
+            'closed': 'Закрыть с текущим расхождением',
+          },
+        ),
     ],
     (v) => repo.change((b) {
-      b.expected(money(v['amount']!), v['date']!, id: item?.entity);
+      b.expected(
+        money(v['amount']!),
+        v['date']!,
+        id: item?.entity,
+        closed: item == null ? null : v['state'] == 'closed',
+      );
     }),
   );
   Future<void> payment() => edit(
@@ -932,6 +960,13 @@ class _BudgetPageState extends State<BudgetPage> {
                 ListTile(
                   title: Text(
                     '${item.data['date']} · ${rub(item.data['amount'] as int)}',
+                  ),
+                  subtitle: Text(
+                    '${b.expectedStatus(item, now)}\n'
+                    'Получено ${rub(b.received(item.entity))} · '
+                    '${b.expectedDifference(item.entity) < 0 ? 'переплата' : 'недополучено'} '
+                    '${rub(b.expectedDifference(item.entity).abs())}'
+                    '${b.receivedIncomes(item.entity).map((op) => '\n${op.data['date']} · ${rub(op.data['amount'] as int)} · ${accounts[op.data['account']]}').join()}',
                   ),
                   onTap: () => expected(item),
                 ),

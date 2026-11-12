@@ -24,7 +24,7 @@ func validateEvent(e Event, kinds map[string]string) error {
 	if err := decoder.Decode(&data); err != nil || data == nil {
 		return errors.New("event data must be an object")
 	}
-	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment", "plan": "month total limits", "payment": "name amount date monthly template key", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
+	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected", "plan": "month total limits", "payment": "name amount date monthly template key", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
 	for key := range data {
 		if !strings.Contains(" "+allowed[e.Kind]+" ", " "+key+" ") {
 			return errors.New("unknown event field")
@@ -89,6 +89,9 @@ func validateEvent(e Event, kinds map[string]string) error {
 		if _, ok := data["payment"]; ok {
 			valid = valid && text("payment", true)
 		}
+		if _, ok := data["expected"]; ok {
+			valid = valid && kind == "income" && reference("expected", "expected")
+		}
 	case "plan":
 		month, ok := data["month"].(string)
 		parsed, err := time.Parse("2006-01", month)
@@ -127,7 +130,7 @@ func validateEvent(e Event, kinds map[string]string) error {
 	case "contribution":
 		valid = reference("goal", "goal") && amount("amount", true) && date("date")
 	case "expected":
-		valid = amount("amount", true) && date("date")
+		valid = amount("amount", true) && date("date") && optionalBool("closed")
 	case "freshness":
 		_, signatureOK := data["signature"].(string)
 		valid = date("date") && signatureOK

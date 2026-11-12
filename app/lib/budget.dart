@@ -199,6 +199,7 @@ class Budget {
     String? to,
     String? id,
     String? payment,
+    String? expected,
   }) {
     parseDate(date);
     _amount(amount, signed: type == 'adjustment');
@@ -215,6 +216,10 @@ class Budget {
         (to == account || to == null || record(to).kind != 'account')) {
       throw const FormatException('Выберите другой счёт получения');
     }
+    if (expected != null &&
+        (type != 'income' || record(expected).kind != 'expected')) {
+      throw const FormatException('Связать с ожиданием можно только доход');
+    }
     return _put('operation', {
       'type': type,
       'account': account,
@@ -224,6 +229,7 @@ class Budget {
       'note': note,
       'to': ?to,
       'payment': ?payment,
+      'expected': ?expected,
     }, id: id);
   }
 
@@ -246,6 +252,24 @@ class Budget {
       to: d['to'] as String?,
       id: id,
       payment: d['payment'] as String?,
+      expected: d['expected'] as String?,
+    );
+  }
+
+  void linkIncome(String id, String? expected) {
+    final op = record(id), d = op.data;
+    if (op.kind != 'operation' || d['type'] != 'income') {
+      throw const FormatException('Выберите операцию дохода');
+    }
+    operation(
+      'income',
+      d['account'] as String,
+      d['amount'] as int,
+      d['date'] as String,
+      category: d['category'] as String,
+      note: d['note'] as String,
+      id: id,
+      expected: expected,
     );
   }
 
@@ -399,10 +423,36 @@ class Budget {
     return (missing + months - 1) ~/ months;
   }
 
-  String expected(int amount, String date, {String? id}) {
+  String expected(int amount, String date, {String? id, bool? closed}) {
     _amount(amount);
     parseDate(date);
-    return _put('expected', {'amount': amount, 'date': date}, id: id);
+    return _put('expected', {
+      if (id != null) ...record(id).data,
+      'amount': amount,
+      'date': date,
+      'closed': ?closed,
+    }, id: id);
+  }
+
+  List<Revision> receivedIncomes(String expected) => records('operation')
+      .where(
+        (e) => e.data['type'] == 'income' && e.data['expected'] == expected,
+      )
+      .toList();
+  int received(String expected) => receivedIncomes(
+    expected,
+  ).fold(0, (sum, e) => sum + (e.data['amount'] as int));
+  int expectedDifference(String expected) =>
+      (record(expected).data['amount'] as int) - received(expected);
+  String expectedStatus(Revision item, DateTime today) {
+    final difference = expectedDifference(item.entity);
+    if (item.data['closed'] == true) return 'Закрыто';
+    if (difference < 0) return 'Переплата';
+    if (difference == 0) return 'Получено';
+    if ((item.data['date'] as String).compareTo(dateKey(today)) < 0) {
+      return 'Задержано — уточните дату';
+    }
+    return received(item.entity) > 0 ? 'Получено частично' : 'Ожидается';
   }
 
   List<Revision> get expectations => records('expected')
@@ -411,7 +461,10 @@ class Budget {
     );
   DateTime? nextIncome(DateTime today) {
     final dates = expectations.where(
-      (e) => (e.data['date'] as String).compareTo(dateKey(today)) >= 0,
+      (e) =>
+          e.data['closed'] != true &&
+          expectedDifference(e.entity) > 0 &&
+          (e.data['date'] as String).compareTo(dateKey(today)) >= 0,
     );
     return dates.isEmpty ? null : parseDate(dates.first.data['date'] as String);
   }

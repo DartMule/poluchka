@@ -233,6 +233,8 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 		event("c1", "topup", "contribution", []string{}, map[string]any{"goal": "goal", "amount": 5000, "date": "2026-11-06"}),
 		event("p1", "plan:2026-11", "plan", []string{}, map[string]any{"month": "2026-11", "total": 40000, "limits": map[string]int{"Еда": 20000}}),
 		event("e1", "salary", "expected", []string{}, map[string]any{"amount": 100000, "date": "2026-11-15"}),
+		event("i1", "salary-part", "operation", []string{}, map[string]any{"type": "income", "account": "card", "amount": 40000, "date": "2026-11-06", "category": "", "note": "", "expected": "salary"}),
+		event("e2", "salary", "expected", []string{"e1"}, map[string]any{"amount": 100000, "date": "2026-11-15", "closed": true}),
 		event("m1", "rent", "payment", []string{}, map[string]any{"name": "Связь", "amount": 10000, "date": "2026-11-10", "monthly": true}),
 		event("o1", "expense", "operation", []string{}, operation(1000)),
 		event("o2", "expense", "operation", []string{"o1"}, operation(2000)),
@@ -260,8 +262,18 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 	all := append(events, acknowledged, queued)
 	for i := 0; i < 2; i++ {
 		result := call("/sync", token, map[string]any{"events": all})
-		if len(result["events"].([]any)) != 13 {
+		if len(result["events"].([]any)) != 15 {
 			t.Fatal("duplicate or lost events", result)
+		}
+		for _, raw := range result["events"].([]any) {
+			e := raw.(map[string]any)
+			data := e["data"].(map[string]any)
+			if e["id"] == "i1" && data["expected"] != "salary" {
+				t.Fatal("income link lost after restore")
+			}
+			if e["id"] == "e2" && data["closed"] != true {
+				t.Fatal("expected closure lost after restore")
+			}
 		}
 	}
 	result := call("/sync", bob["token"].(string), map[string]any{"events": []any{}})
