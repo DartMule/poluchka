@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'budget.dart';
 import 'repository.dart';
@@ -215,7 +216,10 @@ class _LoginPageState extends State<LoginPage> {
       defaultValue: 'http://127.0.0.1:8080',
     ),
   );
-  final email = TextEditingController(), code = TextEditingController();
+  final email = TextEditingController(
+        text: kDebugMode ? 'debug@poluchka.local' : '',
+      ),
+      code = TextEditingController();
   bool sent = false, busy = false;
   String? message;
   @override
@@ -226,7 +230,7 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  Future<void> submit(bool verify) async {
+  Future<void> submit(bool verify, {bool debug = false}) async {
     setState(() => busy = true);
     try {
       if (verify) {
@@ -234,6 +238,7 @@ class _LoginPageState extends State<LoginPage> {
           server.text.trim(),
           email.text.trim(),
           code.text.trim(),
+          debug: debug,
         );
       } else {
         await widget.repository.requestCode(
@@ -285,6 +290,11 @@ class _LoginPageState extends State<LoginPage> {
               onPressed: busy ? null : () => submit(false),
               child: const Text('Получить код'),
             ),
+            if (kDebugMode)
+              OutlinedButton(
+                onPressed: busy ? null : () => submit(true, debug: true),
+                child: const Text('Войти без кода (debug)'),
+              ),
             if (sent) ...[
               TextField(
                 key: const Key('code'),

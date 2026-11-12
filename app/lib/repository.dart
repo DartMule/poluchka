@@ -117,38 +117,49 @@ class Repository extends ChangeNotifier {
   Future<void> requestCode(String server, String email) => Api(
     Uri.parse(server),
   ).post('/auth/request', {'email': email}).then((_) {});
-  Future<void> login(String server, String email, String code) => _serial(
-    () async {
-      final api = Api(Uri.parse(server)),
-          auth = await api.post('/auth/verify', {'email': email, 'code': code});
-      final response = await api.post('/sync', {
-        'events': <dynamic>[],
-      }, token: auth['token'] as String);
-      final id = auth['budget'] as String, file = _file(id);
-      var next = Budget();
-      if (await file.exists()) {
-        final cached =
-            jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-        next = Budget.fromJson(cached['events'] as List);
-      }
-      next.merge(
-        (response['events'] as List)
-            .map((e) => Revision.fromJson(e as Map<String, dynamic>))
-            .toList(),
+  Future<void> login(
+    String server,
+    String email,
+    String code, {
+    bool debug = false,
+  }) => _serial(() async {
+    if (debug && !kDebugMode) {
+      throw const FormatException(
+        'Вход без кода доступен только в debug-сборке',
       );
-      final at = response['at'] as String;
-      _remoteIds = (response['events'] as List)
-          .map((e) => e['id'] as String)
-          .toSet();
-      await _save(id, next, at);
-      final newSession = <String, dynamic>{...auth, 'server': server};
-      await credentials.write(key: _key, value: jsonEncode(newSession));
-      session = newSession;
-      budget = next;
-      syncedAt = at;
-      notifyListeners();
-    },
-  );
+    }
+    final api = Api(Uri.parse(server)),
+        auth = await api.post(debug ? '/auth/debug' : '/auth/verify', {
+          'email': email,
+          if (!debug) 'code': code,
+        });
+    final response = await api.post('/sync', {
+      'events': <dynamic>[],
+    }, token: auth['token'] as String);
+    final id = auth['budget'] as String, file = _file(id);
+    var next = Budget();
+    if (await file.exists()) {
+      final cached =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      next = Budget.fromJson(cached['events'] as List);
+    }
+    next.merge(
+      (response['events'] as List)
+          .map((e) => Revision.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+    final at = response['at'] as String;
+    _remoteIds = (response['events'] as List)
+        .map((e) => e['id'] as String)
+        .toSet();
+    await _save(id, next, at);
+    final newSession = <String, dynamic>{...auth, 'server': server};
+    await credentials.write(key: _key, value: jsonEncode(newSession));
+    session = newSession;
+    budget = next;
+    syncedAt = at;
+    notifyListeners();
+  });
   Future<void> logout() => _serial(() async {
     await credentials.delete(key: _key);
     session = null;

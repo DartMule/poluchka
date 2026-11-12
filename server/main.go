@@ -186,6 +186,13 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/auth/request", "/auth/verify":
 		target = &auth
+	case "/auth/debug":
+		host, _, err := net.SplitHostPort(r.RemoteAddr)
+		if !debugAuth || err != nil || !net.ParseIP(host).IsLoopback() {
+			fail(w, 404, "not found")
+			return
+		}
+		target = &auth
 	case "/sync":
 		target = &batch
 	default:
@@ -209,6 +216,13 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, auth authInput, 
 	defer s.mu.Unlock()
 	now := s.now()
 	switch r.URL.Path {
+	case "/auth/debug":
+		email, err := emailAddress(auth.Email)
+		if err != nil {
+			fail(w, 400, "invalid email")
+			return
+		}
+		s.signIn(w, email, now)
 	case "/auth/request":
 		in := auth
 		email, err := emailAddress(in.Email)
@@ -270,24 +284,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, auth authInput, 
 			fail(w, 401, "invalid or expired code")
 			return
 		}
-		user, exists := s.state.Users[email]
-		if !exists {
-			user = User{Budget: randomID(), Events: []Event{}}
-		}
-		token := randomID()
-		key := digest(token)
-		s.state.Users[email] = user
-		s.state.Sessions[key] = Session{Email: email, Expires: now.Add(90 * 24 * time.Hour)}
-		if err = writeJSON(s.file, s.state); err != nil {
-			delete(s.state.Sessions, key)
-			if !exists {
-				delete(s.state.Users, email)
-			}
-			fail(w, 500, "storage unavailable")
-			return
-		}
-		delete(s.codes, email)
-		reply(w, 200, map[string]string{"token": token, "budget": user.Budget, "email": email})
+		s.signIn(w, email, now)
 	case "/sync":
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		session, ok := s.state.Sessions[digest(token)]
@@ -318,6 +315,26 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, auth authInput, 
 	default:
 		fail(w, 404, "not found")
 	}
+}
+func (s *server) signIn(w http.ResponseWriter, email string, now time.Time) {
+	user, exists := s.state.Users[email]
+	if !exists {
+		user = User{Budget: randomID(), Events: []Event{}}
+	}
+	token := randomID()
+	key := digest(token)
+	s.state.Users[email] = user
+	s.state.Sessions[key] = Session{Email: email, Expires: now.Add(90 * 24 * time.Hour)}
+	if err := writeJSON(s.file, s.state); err != nil {
+		delete(s.state.Sessions, key)
+		if !exists {
+			delete(s.state.Users, email)
+		}
+		fail(w, 500, "storage unavailable")
+		return
+	}
+	delete(s.codes, email)
+	reply(w, 200, map[string]string{"token": token, "budget": user.Budget, "email": email})
 }
 func mergeEvents(existing, incoming []Event) ([]Event, error) {
 	result := append([]Event{}, existing...)
@@ -441,6 +458,9 @@ func main() {
 	file := os.Getenv("STATE_FILE")
 	if file == "" {
 		file = "data/state.json"
+		if debugAuth {
+			file = "data/debug-state.json"
+		}
 	}
 	if *restore != "" {
 		if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -459,9 +479,13 @@ func main() {
 		log.Printf("restored %d budgets", len(source.state.Users))
 		return
 	}
-	transport, err := mailTransport()
-	if err != nil {
-		log.Fatal(err)
+	var err error
+	transport := func(string, string) error { return errors.New("use local debug sign-in") }
+	if !debugAuth {
+		transport, err = mailTransport()
+		if err != nil {
+			log.Fatal(err)
+		}
 	}
 	s, err := openServer(file, transport)
 	if err != nil {
@@ -477,6 +501,9 @@ func main() {
 	backupDir := os.Getenv("BACKUP_DIR")
 	if backupDir == "" {
 		backupDir = "data/backups"
+		if debugAuth {
+			backupDir = "data/debug-backups"
+		}
 	}
 	go func() {
 		ticker := time.NewTicker(interval)
@@ -493,6 +520,13 @@ func main() {
 	addr := os.Getenv("LISTEN_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"
+	}
+	if debugAuth {
+		host, _, err := net.SplitHostPort(addr)
+		if err != nil || !net.ParseIP(host).IsLoopback() {
+			log.Fatal("debug server requires a loopback LISTEN_ADDR")
+		}
+		log.Print("debug sign-in enabled; SMTP is disabled")
 	}
 	httpServer := &http.Server{Addr: addr, Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	stop := make(chan os.Signal, 1)
