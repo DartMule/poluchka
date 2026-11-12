@@ -235,7 +235,8 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 		event("e1", "salary", "expected", []string{}, map[string]any{"amount": 100000, "date": "2026-11-15"}),
 		event("i1", "salary-part", "operation", []string{}, map[string]any{"type": "income", "account": "card", "amount": 40000, "date": "2026-11-06", "category": "", "note": "", "expected": "salary"}),
 		event("e2", "salary", "expected", []string{"e1"}, map[string]any{"amount": 100000, "date": "2026-11-15", "closed": true}),
-		event("m1", "rent", "payment", []string{}, map[string]any{"name": "Связь", "amount": 10000, "date": "2026-11-10", "monthly": true}),
+		event("m1", "rent", "payment", []string{}, map[string]any{"name": "Связь", "amount": 10000, "date": "2026-11-10", "monthly": false, "yearly": true, "goal": "goal"}),
+		event("paid1", "paid:rent:2026-11-10", "operation", []string{}, map[string]any{"type": "expense", "account": "card", "amount": 10000, "date": "2026-11-10", "category": "Обязательные платежи", "note": "", "payment": "rent:2026-11-10", "goal": "goal", "released": map[string]int{"topup": 5000}}),
 		event("o1", "expense", "operation", []string{}, operation(1000)),
 		event("o2", "expense", "operation", []string{"o1"}, operation(2000)),
 		event("o3", "expense", "operation", []string{"o1"}, operation(3000)),
@@ -262,7 +263,7 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 	all := append(events, acknowledged, queued)
 	for i := 0; i < 2; i++ {
 		result := call("/sync", token, map[string]any{"events": all})
-		if len(result["events"].([]any)) != 15 {
+		if len(result["events"].([]any)) != 16 {
 			t.Fatal("duplicate or lost events", result)
 		}
 		for _, raw := range result["events"].([]any) {
@@ -273,6 +274,12 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 			}
 			if e["id"] == "e2" && data["closed"] != true {
 				t.Fatal("expected closure lost after restore")
+			}
+			if e["id"] == "m1" && (data["yearly"] != true || data["goal"] != "goal") {
+				t.Fatal("annual payment goal lost after restore")
+			}
+			if e["id"] == "paid1" && (data["goal"] != "goal" || data["released"].(map[string]any)["topup"] != float64(5000)) {
+				t.Fatal("released reserve lost after restore")
 			}
 		}
 	}

@@ -200,6 +200,7 @@ class Budget {
     String? id,
     String? payment,
     String? expected,
+    String? goal,
   }) {
     parseDate(date);
     _amount(amount, signed: type == 'adjustment');
@@ -220,6 +221,28 @@ class Budget {
         (type != 'income' || record(expected).kind != 'expected')) {
       throw const FormatException('Связать с ожиданием можно только доход');
     }
+    final released = <String, int>{};
+    if (goal != null) {
+      if (type != 'expense' || payment == null || record(goal).kind != 'goal') {
+        throw const FormatException(
+          'Резерв цели используется при оплате платежа',
+        );
+      }
+      final previous = id == null ? null : heads[id]?.first.data;
+      if (previous?['goal'] == goal && previous?['amount'] == amount) {
+        released.addAll(
+          Map<String, int>.from(previous?['released'] as Map? ?? {}),
+        );
+      } else {
+        var remaining = amount;
+        for (final entry in _goalFunds(goal, except: id).entries) {
+          final used = min(remaining, entry.value);
+          if (used > 0) released[entry.key] = used;
+          remaining -= used;
+          if (remaining == 0) break;
+        }
+      }
+    }
     return _put('operation', {
       'type': type,
       'account': account,
@@ -230,6 +253,8 @@ class Budget {
       'to': ?to,
       'payment': ?payment,
       'expected': ?expected,
+      'goal': ?goal,
+      if (goal != null) 'released': released,
     }, id: id);
   }
 
@@ -253,6 +278,7 @@ class Budget {
       id: id,
       payment: d['payment'] as String?,
       expected: d['expected'] as String?,
+      goal: d['goal'] as String?,
     );
   }
 
@@ -404,16 +430,49 @@ class Budget {
 
   void contribute(String goal, int amount, String date) {
     _amount(amount);
-    parseDate(date);
+    final now = parseDate(date);
     if (record(goal).kind != 'goal') {
       throw const FormatException('Цель не найдена');
+    }
+    final through = nextIncome(now) ?? DateTime(now.year, now.month + 1, 0);
+    final assigned = paymentPlan(now, through)
+        .where(
+          (item) =>
+              item['goal'] == goal &&
+              !parseDate(item['date'] as String).isAfter(through),
+        )
+        .fold<int>(0, (sum, item) => sum + (item['missing'] as int));
+    if (amount > max(0, total - reserved(now) + assigned)) {
+      throw const FormatException(
+        'Недостаточно существующих денег для резерва',
+      );
     }
     _put('contribution', {'goal': goal, 'amount': amount, 'date': date});
   }
 
-  int saved(String goal) => records('contribution')
-      .where((e) => e.data['goal'] == goal)
-      .fold(0, (s, e) => s + (e.data['amount'] as int));
+  Map<String, int> _goalFunds(String goal, {String? except}) {
+    final funds = {
+      for (final e in records(
+        'contribution',
+      ).where((e) => e.data['goal'] == goal))
+        e.entity: e.data['amount'] as int,
+    };
+    // Привязка к взносам не позволяет двум автономным оплатам поглотить будущие накопления.
+    for (final op in records(
+      'operation',
+    ).where((e) => e.entity != except && e.data['goal'] == goal)) {
+      final used = Map<String, int>.from(op.data['released'] as Map? ?? {});
+      for (final entry in used.entries) {
+        if (funds.containsKey(entry.key)) {
+          funds[entry.key] = max(0, funds[entry.key]! - entry.value);
+        }
+      }
+    }
+    return funds;
+  }
+
+  int saved(String goal) =>
+      _goalFunds(goal).values.fold(0, (sum, value) => sum + value);
   int recommended(String goal, DateTime now) {
     final d = record(goal).data,
         missing = max(0, (d['target'] as int) - saved(goal));
@@ -469,17 +528,29 @@ class Budget {
     return dates.isEmpty ? null : parseDate(dates.first.data['date'] as String);
   }
 
-  String payment(String name, int amount, String date, {bool monthly = true}) {
+  String payment(
+    String name,
+    int amount,
+    String date, {
+    bool monthly = true,
+    bool yearly = false,
+    String? goal,
+  }) {
     _amount(amount);
     parseDate(date);
     if (name.trim().isEmpty) {
       throw const FormatException('Укажите название платежа');
     }
+    if (goal != null && record(goal).kind != 'goal') {
+      throw const FormatException('Цель не найдена');
+    }
     return _put('payment', {
       'name': name,
       'amount': amount,
       'date': date,
-      'monthly': monthly,
+      'monthly': monthly && !yearly,
+      if (yearly) 'yearly': true,
+      'goal': ?goal,
     });
   }
 
@@ -491,7 +562,11 @@ class Budget {
       final start = parseDate(p.data['date'] as String);
       var found = false;
       for (var i = 0; i < 1200; i++) {
-        final month = DateTime(start.year, start.month + i, 1),
+        final month = DateTime(
+              start.year,
+              start.month + i * (p.data['yearly'] == true ? 12 : 1),
+              1,
+            ),
             day = min(start.day, DateTime(month.year, month.month + 1, 0).day);
         final date = DateTime(month.year, month.month, day),
             key = '${p.entity}:${dateKey(date)}';
@@ -508,20 +583,67 @@ class Budget {
           result.add(item);
           found = true;
         }
-        if (!date.isBefore(through) || p.data['monthly'] != true) break;
+        if ((!date.isBefore(through) && found) ||
+            (p.data['monthly'] != true && p.data['yearly'] != true)) {
+          break;
+        }
       }
     }
-    return result
-      ..sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
+    return result..sort((a, b) {
+      final byDate = (a['date'] as String).compareTo(b['date'] as String);
+      return byDate != 0
+          ? byDate
+          : (a['key'] as String).compareTo(b['key'] as String);
+    });
   }
 
-  void changePayment(Map<String, dynamic> item, int amount, String date) {
+  List<Map<String, dynamic>> paymentPlan(DateTime now, DateTime through) {
+    final available = <String, int>{};
+    return duePayments(through).map((item) {
+      final goal = item['goal'] as String?;
+      var funded = 0;
+      if (goal != null) {
+        available.putIfAbsent(goal, () => saved(goal));
+        funded = min(item['amount'] as int, available[goal]!);
+        available[goal] = available[goal]! - funded;
+      }
+      final date = parseDate(item['date'] as String),
+          months = max(
+            1,
+            (date.year - now.year) * 12 + date.month - now.month + 1,
+          ),
+          missing = (item['amount'] as int) - funded;
+      return {
+        ...item,
+        'funded': funded,
+        'missing': missing,
+        'recommended': (missing + months - 1) ~/ months,
+      };
+    }).toList();
+  }
+
+  void changePayment(
+    Map<String, dynamic> item,
+    int amount,
+    String date, {
+    String? goal,
+    bool clearGoal = false,
+  }) {
     _amount(amount);
     parseDate(date);
+    final selectedGoal = clearGoal ? null : goal ?? item['goal'] as String?;
+    if (selectedGoal != null && record(selectedGoal).kind != 'goal') {
+      throw const FormatException('Цель не найдена');
+    }
     _put('payment', {
-      ...item,
+      'name': item['name'],
       'amount': amount,
       'date': date,
+      'monthly': item['monthly'] == true,
+      if (item['yearly'] == true) 'yearly': true,
+      'template': item['template'],
+      'key': item['key'],
+      'goal': selectedGoal,
     }, id: 'payment:${item['key']}');
   }
 
@@ -537,15 +659,24 @@ class Budget {
       note: item['name'] as String,
       id: id,
       payment: item['key'] as String,
+      goal: item['goal'] as String?,
     );
   }
 
   int reserved(DateTime now) {
     final through = nextIncome(now) ?? DateTime(now.year, now.month + 1, 0);
     return records(
-          'contribution',
-        ).fold<int>(0, (s, e) => s + (e.data['amount'] as int)) +
-        duePayments(through).fold<int>(0, (s, e) => s + (e['amount'] as int));
+          'goal',
+        ).fold<int>(0, (sum, goal) => sum + saved(goal.entity)) +
+        paymentPlan(now, through).fold<int>(
+          0,
+          (sum, item) =>
+              sum +
+              (item['goal'] != null &&
+                      parseDate(item['date'] as String).isAfter(through)
+                  ? 0
+                  : item['missing'] as int),
+        );
   }
 
   String get operationSignature => sha256

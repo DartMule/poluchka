@@ -24,7 +24,7 @@ func validateEvent(e Event, kinds map[string]string) error {
 	if err := decoder.Decode(&data); err != nil || data == nil {
 		return errors.New("event data must be an object")
 	}
-	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected", "plan": "month total limits", "payment": "name amount date monthly template key", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
+	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
 	for key := range data {
 		if !strings.Contains(" "+allowed[e.Kind]+" ", " "+key+" ") {
 			return errors.New("unknown event field")
@@ -92,6 +92,30 @@ func validateEvent(e Event, kinds map[string]string) error {
 		if _, ok := data["expected"]; ok {
 			valid = valid && kind == "income" && reference("expected", "expected")
 		}
+		_, hasGoal := data["goal"]
+		_, hasReleased := data["released"]
+		if hasGoal || hasReleased {
+			used, ok := data["released"].(map[string]any)
+			valid = valid && kind == "expense" && text("payment", true) && reference("goal", "goal") && ok
+			if valid {
+				paid, _ := data["amount"].(json.Number).Int64()
+				var sum int64
+				for id, raw := range used {
+					n, ok := raw.(json.Number)
+					if !ok {
+						return errors.New("invalid released reserve")
+					}
+					v, err := n.Int64()
+					if err != nil || v <= 0 || v > paid || kinds[id] != "contribution" {
+						return errors.New("invalid released contribution")
+					}
+					sum += v
+					if sum > paid {
+						return errors.New("released reserve exceeds payment")
+					}
+				}
+			}
+		}
 	case "plan":
 		month, ok := data["month"].(string)
 		parsed, err := time.Parse("2006-01", month)
@@ -118,7 +142,10 @@ func validateEvent(e Event, kinds map[string]string) error {
 			valid = sum <= total
 		}
 	case "payment":
-		valid = text("name", true) && amount("amount", true) && date("date") && optionalBool("monthly")
+		valid = text("name", true) && amount("amount", true) && date("date") && optionalBool("monthly") && optionalBool("yearly") && !(data["monthly"] == true && data["yearly"] == true)
+		if data["goal"] != nil {
+			valid = valid && reference("goal", "goal")
+		}
 		if _, ok := data["template"]; ok {
 			valid = valid && reference("template", "payment") && text("key", true)
 		}

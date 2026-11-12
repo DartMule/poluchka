@@ -472,6 +472,11 @@ class _BudgetPageState extends State<BudgetPage> {
   Map<String, String> get accounts => {
     for (final a in b.records('account')) a.entity: a.data['name'] as String,
   };
+  Map<String, String> get paymentGoals => {
+    'none': 'Без цели — резерв целиком',
+    for (final goal in b.records('goal'))
+      goal.entity: goal.data['name'] as String,
+  };
   String get lastAccount {
     final operations = b.records('operation');
     return operations.isNotEmpty
@@ -594,6 +599,7 @@ class _BudgetPageState extends State<BudgetPage> {
             id: op?.entity,
             payment: d['payment'] as String?,
             expected: v['expected'] == 'none' ? null : v['expected'],
+            goal: d['goal'] as String?,
           );
         }
       }),
@@ -683,7 +689,13 @@ class _BudgetPageState extends State<BudgetPage> {
         'monthly',
         'Повторение',
         value: 'yes',
-        choices: {'yes': 'Ежемесячно', 'no': 'Один раз'},
+        choices: {'yes': 'Ежемесячно', 'yearly': 'Ежегодно', 'no': 'Один раз'},
+      ),
+      FieldSpec(
+        'goal',
+        'Копить через цель',
+        value: 'none',
+        choices: paymentGoals,
       ),
     ],
     (v) => repo.change((b) {
@@ -692,6 +704,8 @@ class _BudgetPageState extends State<BudgetPage> {
         money(v['amount']!),
         v['date']!,
         monthly: v['monthly'] == 'yes',
+        yearly: v['monthly'] == 'yearly',
+        goal: v['goal'] == 'none' ? null : v['goal'],
       );
     }),
   );
@@ -712,10 +726,23 @@ class _BudgetPageState extends State<BudgetPage> {
       ),
       if (!change)
         FieldSpec('account', 'Счёт', value: lastAccount, choices: accounts),
+      if (change)
+        FieldSpec(
+          'goal',
+          'Копить через цель',
+          value: item['goal'] as String? ?? 'none',
+          choices: paymentGoals,
+        ),
     ],
     (v) => repo.change((b) {
       if (change) {
-        b.changePayment(item, money(v['amount']!), v['date']!);
+        b.changePayment(
+          item,
+          money(v['amount']!),
+          v['date']!,
+          goal: v['goal'] == 'none' ? null : v['goal'],
+          clearGoal: v['goal'] == 'none',
+        );
       } else {
         b.pay(item, v['account']!, money(v['amount']!), v['date']!);
       }
@@ -816,7 +843,8 @@ class _BudgetPageState extends State<BudgetPage> {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now(),
-        payments = b.duePayments(
+        payments = b.paymentPlan(
+          now,
           b.nextIncome(DateTime.now()) ?? DateTime(now.year, now.month + 1, 0),
         );
     final operations =
@@ -976,18 +1004,33 @@ class _BudgetPageState extends State<BudgetPage> {
               ),
               const Divider(),
               const Text('Обязательные платежи'),
-              for (final item in payments)
+              for (final item in payments) ...[
                 ListTile(
                   title: Text(
                     '${item['name']} · ${rub(item['amount'] as int)}',
                   ),
-                  subtitle: Text('${item['date']}'),
+                  subtitle: Text(
+                    '${item['date']} · '
+                    '${item['yearly'] == true
+                        ? 'Ежегодно'
+                        : item['monthly'] == true
+                        ? 'Ежемесячно'
+                        : 'Один раз'}'
+                    '${item['goal'] == null ? '' : '\nРезерв ${rub(item['funded'] as int)} · не хватает ${rub(item['missing'] as int)}\nРекомендация ${rub(item['recommended'] as int)} в месяц · ${b.record(item['goal'] as String).data['name']}'}',
+                  ),
                   onTap: () => pay(item, change: true),
                   trailing: TextButton(
                     onPressed: () => pay(item),
                     child: const Text('Оплатить'),
                   ),
                 ),
+                if (item['goal'] != null)
+                  TextButton(
+                    onPressed: () =>
+                        contribute(b.record(item['goal'] as String)),
+                    child: const Text('Зарезервировать на платёж'),
+                  ),
+              ],
               OutlinedButton(
                 onPressed: payment,
                 child: const Text('Добавить платёж'),
