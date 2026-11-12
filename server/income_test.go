@@ -31,6 +31,7 @@ func TestIncomePlanningSchema(t *testing.T) {
 	}
 	for key, value := range map[string]any{
 		"amount": 1.5, "deduction": 10001, "offset": -1, "from": "2026-11-15", "source": "missing", "target": "other",
+		"bonusBasis": "cycle", "bonusRate": 10001, "factor": -1, "enabled": "yes",
 		"weekdays": []int{1, 1}, "confirmed": "yes", "payments": map[string]int{"5": 5000},
 		"effects":  map[string]any{"salary": map[string]any{}, "sick": map[string]any{}},
 		"holidays": []string{"2026-02-30"}, "shift": "invalid", "gross": "yes",

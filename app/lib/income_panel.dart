@@ -76,6 +76,36 @@ class _IncomePanelState extends State<IncomePanel> {
         numeric: true,
       ),
       FieldSpec(
+        'rule-enabled',
+        'Выплата включена',
+        value: rule.enabled ? 'yes' : 'no',
+        choices: const {'yes': 'Включена', 'no': 'Отключена'},
+      ),
+      ...[
+        FieldSpec(
+          'rule-bonus-basis',
+          'База премии (без других премий и до влияния отсутствий)',
+          value: rule.bonusBasis,
+          choices: const {
+            'fixed': 'Фиксированная сумма',
+            'start': 'Зарплата на руки на начало × месяцы',
+            'monthly': 'Сумма зарплат на руки по месяцам',
+          },
+        ),
+        FieldSpec(
+          'rule-bonus-rate',
+          'Доля зарплатной базы, %',
+          value: rule.bonusRate.toStringAsFixedKopecks(),
+          numeric: true,
+        ),
+        FieldSpec(
+          'rule-factor',
+          'Коэффициент выполнения условий, %',
+          value: rule.factor.toStringAsFixedKopecks(),
+          numeric: true,
+        ),
+      ],
+      FieldSpec(
         'rule-gross',
         'Как задана база',
         value: rule.gross ? 'yes' : 'no',
@@ -218,6 +248,10 @@ class _IncomePanelState extends State<IncomePanel> {
             target: item == null ? v['rule-target']! : rule.target,
             from: v['rule-from']!,
             amount: money(v['rule-amount']!),
+            enabled: v['rule-enabled'] == 'yes',
+            bonusBasis: v['rule-bonus-basis'] ?? 'fixed',
+            bonusRate: money(v['rule-bonus-rate'] ?? '100'),
+            factor: money(v['rule-factor'] ?? '100'),
             gross: v['rule-gross'] == 'yes',
             deduction: money(v['rule-deduction']!),
             payments: payments,

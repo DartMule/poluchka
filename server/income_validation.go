@@ -35,6 +35,28 @@ func incomeDates(raw any) (map[string]bool, bool) {
 	return result, true
 }
 func validateIncomeRule(data map[string]any) bool {
+	if raw, exists := data["enabled"]; exists {
+		if _, ok := raw.(bool); !ok {
+			return false
+		}
+	}
+	if raw, exists := data["bonusBasis"]; exists {
+		if raw != "fixed" && raw != "start" && raw != "monthly" {
+			return false
+		}
+		if raw != "fixed" && (data["target"] == "salary" || data["gross"] == true) {
+			return false
+		}
+	}
+	for _, key := range []string{"bonusRate", "factor"} {
+		if raw, exists := data[key]; exists {
+			value, ok := incomeInteger(raw, 0, 10000)
+			if !ok || key == "factor" && data["target"] == "salary" && value != 10000 {
+				return false
+			}
+		}
+	}
+
 	target, ok := data["target"].(string)
 	from, dateOK := data["from"].(string)
 	date, err := time.Parse("2006-01-02", from)

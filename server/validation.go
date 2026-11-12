@@ -27,7 +27,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	}
 	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
 	allowed["incomeSource"] = "name"
-	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects"
+	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects enabled bonusBasis bonusRate factor"
 	allowed["incomeAbsence"] = "source type start end cancelled benefit"
 	allowed["expected"] += " confirmed suppressed manual source target period day rule ruleVersion calculation absence part"
 	for key := range data {

@@ -58,7 +58,9 @@ class IncomeEffect {
 class IncomeRule {
   final String source, target, from, rounding, shift;
   final int amount, deduction, offset;
-  final bool gross, confirmed;
+  final bool gross, confirmed, enabled;
+  final String bonusBasis;
+  final int bonusRate, factor;
   final Map<int, int> payments;
   final List<int> weekdays;
   final List<String> holidays, workdays;
@@ -68,6 +70,10 @@ class IncomeRule {
     required this.target,
     required this.from,
     required this.amount,
+    this.enabled = true,
+    this.bonusBasis = 'fixed',
+    this.bonusRate = 10000,
+    this.factor = 10000,
     this.gross = false,
     this.deduction = 0,
     this.offset = 0,
@@ -81,6 +87,10 @@ class IncomeRule {
     this.effects = const {'vacation': IncomeEffect(), 'sick': IncomeEffect()},
   });
   factory IncomeRule.fromJson(Map d) => IncomeRule(
+    enabled: d['enabled'] as bool? ?? true,
+    bonusBasis: d['bonusBasis'] as String? ?? 'fixed',
+    bonusRate: d['bonusRate'] as int? ?? 10000,
+    factor: d['factor'] as int? ?? 10000,
     source: d['source'] as String,
     target: d['target'] as String,
     from: d['from'] as String,
@@ -104,6 +114,10 @@ class IncomeRule {
     },
   );
   Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'bonusBasis': bonusBasis,
+    'bonusRate': bonusRate,
+    'factor': factor,
     'source': source,
     'target': target,
     'from': from,
@@ -122,6 +136,17 @@ class IncomeRule {
   };
   void validate() {
     final date = parseDate(from);
+    if (!['fixed', 'start', 'monthly'].contains(bonusBasis) ||
+        bonusRate < 0 ||
+        bonusRate > 10000 ||
+        factor < 0 ||
+        factor > 10000 ||
+        (target == 'salary' && (bonusBasis != 'fixed' || factor != 10000)) ||
+        (bonusBasis != 'fixed' && gross)) {
+      throw const FormatException(
+        'База премии — фиксированная или зарплата на руки; коэффициенты 0–100%, зарплата без коэффициента премии',
+      );
+    }
     if (!incomeTargets.containsKey(target) ||
         dateKey(incomePeriod(target, date).$1) != from) {
       throw const FormatException(
@@ -356,7 +381,9 @@ extension IncomePlanning on Budget {
       (e) => (e.data['benefit'] as Map?)?['provisional'] == true,
     );
     if (provisional) {
-      explanation.add('Окончание отсутствия предварительное: зарплата и премии требуют уточнения');
+      explanation.add(
+        'Окончание отсутствия предварительное: зарплата и премии требуют уточнения',
+      );
     }
     final used = <String>{},
         absent = <String, Set<String>>{'vacation': {}, 'sick': {}};
@@ -376,12 +403,68 @@ extension IncomePlanning on Budget {
         absent[item.data['type'] as String]!.add(key);
       }
     }
+    var base = rule.amount;
+    if (target != 'salary' && rule.bonusBasis != 'fixed' && rule.enabled) {
+      var salary = 0;
+      for (
+        var month = start;
+        month.isBefore(end);
+        month = DateTime(month.year, month.month + 1)
+      ) {
+        final date = rule.bonusBasis == 'start' ? start : month;
+        final rules =
+            records('incomeRule')
+                .where(
+                  (e) =>
+                      e.data['source'] == source &&
+                      e.data['target'] == 'salary' &&
+                      (e.data['from'] as String).compareTo(dateKey(date)) <= 0,
+                )
+                .toList()
+              ..sort(
+                (a, b) => (a.data['from'] as String).compareTo(
+                  b.data['from'] as String,
+                ),
+              );
+        if (rules.isEmpty) {
+          problems.add('Нет зарплатной базы на ${dateKey(date)}');
+          return result();
+        }
+        final salaryRule = IncomeRule.fromJson(rules.last.data);
+        final value = !salaryRule.enabled
+            ? 0
+            : salaryRule.gross
+            ? salaryRule.round(
+                salaryRule.amount,
+                10000 - salaryRule.deduction,
+                10000,
+              )
+            : salaryRule.amount;
+        salary += value;
+        explanation.add(
+          'Зарплатная база ${monthKey(month)}: ${rub(value)} на руки, условия с ${salaryRule.from}',
+        );
+      }
+      if (salary > maxMoney) {
+        problems.add('Зарплатная база превышает допустимую сумму');
+        return result();
+      }
+      base = rule.round(salary, rule.bonusRate, 10000);
+      explanation.add(
+        'База премии: ${rule.bonusBasis == 'start' ? 'зарплата на начало периода × месяцы' : 'сумма зарплат по месяцам'}; '
+        'до влияния отсутствий, без других премий; ${rub(salary)} × ${rule.bonusRate / 100}% = ${rub(base)}',
+      );
+    }
+    base = rule.enabled ? rule.round(base, rule.factor, 10000) : 0;
+    explanation.add(
+      'Включено: ${rule.enabled}; коэффициент ${rule.factor / 100}%; база после коэффициента ${rub(base)}',
+    );
     var grossChange = 0, netChange = 0;
     final originalNet = rule.gross
-        ? rule.round(rule.amount, 10000 - rule.deduction, 10000)
-        : rule.amount;
+        ? rule.round(base, 10000 - rule.deduction, 10000)
+        : base;
     explanation.add(
-      'База ${rub(rule.amount)} ${rule.gross ? 'до удержаний' : 'на руки'}, удержания ${rule.gross ? rule.deduction / 100 : 0}%',
+      'База ${rub(base)} ${rule.gross ? 'до удержаний' : 'на руки'}, удержания ${rule.gross ? rule.deduction / 100 : 0}%',
     );
     for (final entry in rule.effects.entries) {
       final effect = entry.value;
@@ -405,7 +488,7 @@ extension IncomePlanning on Budget {
           return result();
         } else {
           delta = -rule.round(
-            effect.basis == 'gross' ? rule.amount : originalNet,
+            effect.basis == 'gross' ? base : originalNet,
             count * effect.rate,
             denominator * 10000,
           );
@@ -420,7 +503,7 @@ extension IncomePlanning on Budget {
         '${absenceTypes[entry.key]}: ${incomeModes[effect.mode]}, $count/$denominator ${effect.calendar == 'working' ? 'рабочих' : 'календарных'} дней, поправка ${rub(delta)} (${effect.basis == 'gross' ? 'к базе' : 'на руки'})',
       );
     }
-    final adjusted = max(0, rule.amount + grossChange);
+    final adjusted = max(0, base + grossChange);
     if (adjusted > maxMoney) {
       problems.add('Расчётная база превышает допустимую сумму');
       return result();
