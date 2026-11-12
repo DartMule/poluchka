@@ -4,7 +4,13 @@ import 'budget.dart';
 class CashFlowPanel extends StatefulWidget {
   final Budget budget;
   final DateTime? today;
-  const CashFlowPanel({super.key, required this.budget, this.today});
+  final int purchaseCost;
+  const CashFlowPanel({
+    super.key,
+    required this.budget,
+    this.today,
+    this.purchaseCost = 0,
+  });
   @override
   State<CashFlowPanel> createState() => _CashFlowPanelState();
 }
@@ -20,6 +26,7 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
     ),
   );
   bool expanded = false;
+  String scenario = 'confirmed';
   @override
   void dispose() {
     end.dispose();
@@ -29,12 +36,18 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
   @override
   Widget build(BuildContext context) {
     CashForecast? forecast;
+    final comparisons = <String, CashForecast>{};
     String? error;
     try {
-      forecast = widget.budget.cashForecast(
-        widget.today ?? DateTime.now(),
-        parseDate(end.text.trim()),
-      );
+      for (final key in forecastScenarios.keys) {
+        comparisons[key] = widget.budget.cashForecast(
+          widget.today ?? DateTime.now(),
+          parseDate(end.text.trim()),
+          scenario: key,
+          purchaseCost: widget.purchaseCost,
+        );
+      }
+      forecast = comparisons[scenario];
     } catch (e) {
       error = e.toString();
     }
@@ -55,8 +68,50 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
           ),
           onChanged: (_) => setState(() {}),
         ),
+        DropdownButtonFormField<String>(
+          key: const Key('cash-scenario'),
+          initialValue: scenario,
+          decoration: const InputDecoration(labelText: 'Сценарий премий'),
+          isExpanded: true,
+          items: [
+            for (final e in forecastScenarios.entries)
+              DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: (value) => setState(() => scenario = value!),
+        ),
+        const Text(
+          'Премия в ожиданиях ещё не получена. Оптимистичный прогноз не меняет надёжную оценку покупки, реальные остатки и историю.',
+        ),
+        for (final e in comparisons.entries)
+          Text(
+            '${forecastScenarios[e.key]}: остаток ${e.value.days.last.balance == null ? 'неизвестен' : rub(e.value.days.last.balance!)}; '
+            '${e.value.firstGap == null ? 'разрыв не найден в известных данных' : 'нехватка ${e.value.firstGap!.date} · ${rub(-e.value.firstGap!.available!)}'}; '
+            'разница к сценарию без премий ${e.value.days.last.balance == null || comparisons['none']!.days.last.balance == null ? 'неизвестна' : rub(e.value.days.last.balance! - comparisons['none']!.days.last.balance!)}',
+          ),
+        if (widget.purchaseCost > 0 &&
+            comparisons['all'] != null &&
+            comparisons['all']!.incomes.any(
+              (e) =>
+                  ['quarterly', 'annual'].contains(e.data['target']) &&
+                  e.data['confirmed'] == false &&
+                  (e.data['date'] as String).compareTo(
+                        dateKey(widget.today ?? DateTime.now()),
+                      ) >=
+                      0,
+            ))
+          const Text(
+            'Часть прогноза покупки зависит от неподтверждённой премии: ориентируйтесь на подтверждённый сценарий.',
+            key: Key('bonus-dependency'),
+          ),
         if (error != null) Text(error),
         if (forecast != null) ...[
+          const Text(
+            'Включённые ожидания (учитывается только неполученный остаток):',
+          ),
+          for (final item in forecast.incomes)
+            Text(
+              '${item.data['date']} · ${rub(widget.budget.expectedDifference(item.entity))} · ${incomeTargets[item.data['target']] ?? 'другое поступление'} · ${item.data['confirmed'] == false ? 'оценка' : 'подтверждено, ещё не получено'}',
+            ),
           for (final p in forecast.problems) Text(p),
           Text(
             gap == null

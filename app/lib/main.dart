@@ -1263,6 +1263,7 @@ class _PurchasePanelState extends State<PurchasePanel> {
                   'Из «$source» ${rub(need)}: ${rub(b.limits(month)[source]! - need)} / ${rub(b.limits(month)[category.text]! + need)}',
                 ),
               ),
+          CashFlowPanel(budget: b, purchaseCost: money(amount.text)),
           const Text(
             'Проверка не записывает расход. Фактическую покупку можно внести на вкладке «Счета».',
           ),

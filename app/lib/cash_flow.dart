@@ -1,5 +1,11 @@
 part of 'budget.dart';
 
+const forecastScenarios = {
+  'none': 'Без премий',
+  'confirmed': 'С подтверждёнными премиями',
+  'all': 'Со всеми ожидаемыми премиями',
+};
+
 class CashDay {
   final String date;
   final int incoming, outgoing;
@@ -25,7 +31,25 @@ class CashForecast {
 }
 
 extension CashPlanning on Budget {
-  CashForecast cashForecast(DateTime now, DateTime through) {
+  CashForecast cashForecast(
+    DateTime now,
+    DateTime through, {
+    String scenario = 'confirmed',
+    int purchaseCost = 0,
+  }) {
+    if (!forecastScenarios.containsKey(scenario) ||
+        purchaseCost < 0 ||
+        purchaseCost > maxMoney) {
+      throw const FormatException('Проверьте сценарий и стоимость покупки');
+    }
+    bool included(Revision e) {
+      final bonus = ['quarterly', 'annual'].contains(e.data['target']);
+      return bonus
+          ? scenario != 'none' &&
+                (scenario == 'all' || e.data['confirmed'] != false)
+          : e.data['confirmed'] != false;
+    }
+
     final start = parseDate(dateKey(now)), end = parseDate(dateKey(through));
     if (end.isBefore(start) || end.difference(start).inDays > 366) {
       throw const FormatException('Горизонт календаря — от 1 до 367 дней');
@@ -39,7 +63,7 @@ extension CashPlanning on Budget {
           (e) =>
               e.data['closed'] != true &&
               e.data['suppressed'] != true &&
-              e.data['confirmed'] != false &&
+              included(e) &&
               expectedDifference(e.entity) > 0 &&
               (e.data['date'] as String).compareTo(dateKey(end)) <= 0,
         )
@@ -61,7 +85,7 @@ extension CashPlanning on Budget {
           : p['date'] as String;
       (due[date] ??= []).add(p);
     }
-    int cash = total;
+    int cash = total - purchaseCost;
     int protected =
         records('goal').fold<int>(0, (sum, e) => sum + saved(e.entity)) +
         max(0, bufferTarget - (bufferGoal == null ? 0 : saved(bufferGoal!)));
@@ -73,7 +97,11 @@ extension CashPlanning on Budget {
       !date.isAfter(end);
       date = DateTime(date.year, date.month, date.day + 1)
     ) {
-      final key = dateKey(date), reasons = <String>[];
+      final key = dateKey(date),
+          reasons = <String>[
+            if (date == start && purchaseCost > 0)
+              'Покупка сегодня ${rub(purchaseCost)}; месячный план уменьшен на ту же сумму',
+          ];
       if (month != monthKey(date)) {
         month = monthKey(date);
         elapsed = 0;
@@ -82,7 +110,13 @@ extension CashPlanning on Budget {
           known = false;
           problems.add('Нет месячного плана на $month');
         }
-        plan = monthPlan(month) == null ? 0 : max(0, remaining(month));
+        plan = monthPlan(month) == null
+            ? 0
+            : max(
+                0,
+                remaining(month) -
+                    (month == monthKey(start) ? purchaseCost : 0),
+              );
       }
       var added = 0;
       for (final e in incoming[key] ?? <Revision>[]) {

@@ -24,6 +24,7 @@ void main() {
       find.text('Первый кассовый разрыв 2026-11-05: 10,00 ₽'),
       findsOneWidget,
     );
+    await tester.ensureVisible(find.text('Показать дни прогноза'));
     await tester.tap(find.text('Показать дни прогноза'));
     await tester.pumpAndSettle();
     expect(
