@@ -15,7 +15,11 @@ const incomeRoundings = {
   'nearest': 'до ближайшей, половина вверх',
   'ceil': 'вверх',
 };
-const absenceTypes = {'vacation': 'Отпуск', 'sick': 'Больничный'};
+const absenceTypes = {
+  'vacation': 'Отпуск',
+  'sick': 'Больничный',
+  'unpaid': 'Неоплачиваемые дни',
+};
 
 class IncomeEffect {
   final String mode, basis, calendar;
@@ -61,6 +65,9 @@ class IncomeRule {
   final bool gross, confirmed, enabled;
   final String bonusBasis;
   final int bonusRate, factor;
+  final String proration, employmentCalendar;
+  final int fraction;
+  final bool prorateEmployment;
   final Map<int, int> payments;
   final List<int> weekdays;
   final List<String> holidays, workdays;
@@ -70,6 +77,10 @@ class IncomeRule {
     required this.target,
     required this.from,
     required this.amount,
+    this.proration = 'period',
+    this.fraction = 10000,
+    this.prorateEmployment = false,
+    this.employmentCalendar = 'calendar',
     this.enabled = true,
     this.bonusBasis = 'fixed',
     this.bonusRate = 10000,
@@ -84,9 +95,17 @@ class IncomeRule {
     this.weekdays = const [1, 2, 3, 4, 5],
     this.holidays = const [],
     this.workdays = const [],
-    this.effects = const {'vacation': IncomeEffect(), 'sick': IncomeEffect()},
+    this.effects = const {
+      'vacation': IncomeEffect(),
+      'sick': IncomeEffect(),
+      'unpaid': IncomeEffect(),
+    },
   });
   factory IncomeRule.fromJson(Map d) => IncomeRule(
+    proration: d['proration'] as String? ?? 'period',
+    fraction: d['fraction'] as int? ?? 10000,
+    prorateEmployment: d['prorateEmployment'] as bool? ?? false,
+    employmentCalendar: d['employmentCalendar'] as String? ?? 'calendar',
     enabled: d['enabled'] as bool? ?? true,
     bonusBasis: d['bonusBasis'] as String? ?? 'fixed',
     bonusRate: d['bonusRate'] as int? ?? 10000,
@@ -109,11 +128,16 @@ class IncomeRule {
     holidays: List<String>.from(d['holidays'] as List),
     workdays: List<String>.from(d['workdays'] as List),
     effects: {
+      'unpaid': const IncomeEffect(),
       for (final e in (d['effects'] as Map).entries)
         e.key as String: IncomeEffect.fromJson(e.value as Map),
     },
   );
   Map<String, dynamic> toJson() => {
+    'proration': proration,
+    'fraction': fraction,
+    'prorateEmployment': prorateEmployment,
+    'employmentCalendar': employmentCalendar,
     'enabled': enabled,
     'bonusBasis': bonusBasis,
     'bonusRate': bonusRate,
@@ -147,8 +171,17 @@ class IncomeRule {
         'База премии — фиксированная или зарплата на руки; коэффициенты 0–100%, зарплата без коэффициента премии',
       );
     }
+    if (!['period', 'calendar', 'working'].contains(proration) ||
+        fraction < 0 ||
+        fraction > 10000 ||
+        !['calendar', 'working'].contains(employmentCalendar)) {
+      throw const FormatException(
+        'Проверьте ставку и календарь пропорционального расчёта',
+      );
+    }
     if (!incomeTargets.containsKey(target) ||
-        dateKey(incomePeriod(target, date).$1) != from) {
+        (dateKey(incomePeriod(target, date).$1) != from &&
+            (target != 'salary' || proration == 'period'))) {
       throw const FormatException(
         'Правила действуют с первого дня расчётного месяца, квартала или года',
       );
@@ -186,11 +219,13 @@ class IncomeRule {
     for (final date in [...holidays, ...workdays]) {
       parseDate(date);
     }
-    if (effects.length != 2 ||
+    if (effects.length < 2 ||
+        effects.length > 3 ||
+        effects.keys.any((key) => !absenceTypes.containsKey(key)) ||
         !effects.containsKey('vacation') ||
         !effects.containsKey('sick')) {
       throw const FormatException(
-        'Зависимости разрешены только от отпуска и больничного; взаимные зависимости выплат и циклы запрещены',
+        'Зависимости разрешены от отпуска, больничного и неоплачиваемых дней; циклы запрещены',
       );
     }
     for (final effect in effects.values) {
@@ -250,11 +285,27 @@ class IncomePreview {
 }
 
 extension IncomePlanning on Budget {
-  String incomeSource(String name, {String? id}) {
+  String incomeSource(String name, {String? id, String? start, String? end}) {
     if (name.trim().isEmpty) {
       throw const FormatException('Укажите название источника дохода');
     }
-    return _put('incomeSource', {'name': name.trim()}, id: id);
+    final previous = id == null ? <String, dynamic>{} : record(id).data;
+    start ??= previous['start'] as String?;
+    end ??= previous['end'] as String?;
+    if (start != null && start.isNotEmpty) parseDate(start);
+    if (end != null && end.isNotEmpty) parseDate(end);
+    if (start != null &&
+        end != null &&
+        start.isNotEmpty &&
+        end.isNotEmpty &&
+        start.compareTo(end) > 0) {
+      throw const FormatException('Окончание работы раньше начала');
+    }
+    return _put('incomeSource', {
+      'name': name.trim(),
+      if (start != null && start.isNotEmpty) 'start': start,
+      if (end != null && end.isNotEmpty) 'end': end,
+    }, id: id);
   }
 
   void incomeRule(IncomeRule rule) {
@@ -286,6 +337,11 @@ extension IncomePlanning on Budget {
     benefit ??= id == null || record(id).data['benefit'] == null
         ? null
         : AbsenceBenefit.fromJson(record(id).data['benefit'] as Map);
+    if (type == 'unpaid' && benefit?.paid == true) {
+      throw const FormatException(
+        'Для неоплачиваемых дней выберите «Без оплаты»',
+      );
+    }
     benefit?.validate(start, end);
     final next = copy();
     final result = next._put('incomeAbsence', {
@@ -344,7 +400,14 @@ extension IncomePlanning on Budget {
               (e) =>
                   e.data['source'] == source &&
                   e.data['target'] == target &&
-                  (e.data['from'] as String).compareTo(dateKey(start)) <= 0,
+                  (e.data['from'] as String).compareTo(
+                        dateKey(
+                          target == 'salary'
+                              ? DateTime(end.year, end.month, end.day - 1)
+                              : start,
+                        ),
+                      ) <=
+                      0,
             )
             .toList()
           ..sort(
@@ -386,7 +449,9 @@ extension IncomePlanning on Budget {
       );
     }
     final used = <String>{},
-        absent = <String, Set<String>>{'vacation': {}, 'sick': {}};
+        absent = <String, Set<String>>{
+          for (final key in absenceTypes.keys) key: {},
+        };
     for (final item in absence) {
       final first = parseDate(item.data['start'] as String),
           last = parseDate(item.data['end'] as String);
@@ -395,7 +460,13 @@ extension IncomePlanning on Budget {
         date.isBefore(end) && !date.isAfter(last);
         date = DateTime(date.year, date.month, date.day + 1)
       ) {
-        final key = dateKey(date);
+        final key = dateKey(date), sourceData = record(source).data;
+        if ((sourceData['start'] != null &&
+                key.compareTo(sourceData['start'] as String) < 0) ||
+            (sourceData['end'] != null &&
+                key.compareTo(sourceData['end'] as String) > 0)) {
+          continue;
+        }
         if (!used.add(key)) {
           problems.add('Пересечение отсутствий $key: уточните периоды');
           return result();
@@ -412,38 +483,22 @@ extension IncomePlanning on Budget {
         month = DateTime(month.year, month.month + 1)
       ) {
         final date = rule.bonusBasis == 'start' ? start : month;
-        final rules =
-            records('incomeRule')
-                .where(
-                  (e) =>
-                      e.data['source'] == source &&
-                      e.data['target'] == 'salary' &&
-                      (e.data['from'] as String).compareTo(dateKey(date)) <= 0,
-                )
-                .toList()
-              ..sort(
-                (a, b) => (a.data['from'] as String).compareTo(
-                  b.data['from'] as String,
-                ),
-              );
-        if (rules.isEmpty) {
-          problems.add('Нет зарплатной базы на ${dateKey(date)}');
+        try {
+          final salaryResult = salaryAmount(
+            source,
+            date,
+            absences: false,
+            employment: rule.prorateEmployment,
+            atStart: rule.bonusBasis == 'start',
+          );
+          salary += salaryResult.net;
+          explanation.add(
+            'Зарплатная база ${monthKey(month)}: ${rub(salaryResult.net)} на руки; ${salaryResult.explanation.join('; ')}',
+          );
+        } on FormatException catch (e) {
+          problems.add(e.message);
           return result();
         }
-        final salaryRule = IncomeRule.fromJson(rules.last.data);
-        final value = !salaryRule.enabled
-            ? 0
-            : salaryRule.gross
-            ? salaryRule.round(
-                salaryRule.amount,
-                10000 - salaryRule.deduction,
-                10000,
-              )
-            : salaryRule.amount;
-        salary += value;
-        explanation.add(
-          'Зарплатная база ${monthKey(month)}: ${rub(value)} на руки, условия с ${salaryRule.from}',
-        );
       }
       if (salary > maxMoney) {
         problems.add('Зарплатная база превышает допустимую сумму');
@@ -455,10 +510,52 @@ extension IncomePlanning on Budget {
         'до влияния отсутствий, без других премий; ${rub(salary)} × ${rule.bonusRate / 100}% = ${rub(base)}',
       );
     }
+    if (target != 'salary' &&
+        rule.prorateEmployment &&
+        rule.bonusBasis != 'monthly') {
+      final d = record(source).data;
+      var count = 0, total = 0;
+      for (
+        var day = start;
+        day.isBefore(end);
+        day = DateTime(day.year, day.month, day.day + 1)
+      ) {
+        if (rule.employmentCalendar == 'working' && !rule.working(day)) {
+          continue;
+        }
+        total++;
+        final key = dateKey(day);
+        if ((d['start'] == null || key.compareTo(d['start'] as String) >= 0) &&
+            (d['end'] == null || key.compareTo(d['end'] as String) <= 0)) {
+          count++;
+        }
+      }
+      if (total == 0) {
+        problems.add('Нет расчётных дней работы для премии');
+        return result();
+      }
+      base = rule.round(base, count, total);
+      explanation.add(
+        'Неполный период работы: $count/$total ${rule.employmentCalendar} дней, база ${rub(base)}',
+      );
+    }
     base = rule.enabled ? rule.round(base, rule.factor, 10000) : 0;
     explanation.add(
       'Включено: ${rule.enabled}; коэффициент ${rule.factor / 100}%; база после коэффициента ${rub(base)}',
     );
+    SalaryAmount? salaryResult;
+    final sourceData = record(source).data;
+    if (target == 'salary' &&
+        (sourceData['start'] != null ||
+            sourceData['end'] != null ||
+            versions.any(
+              (e) =>
+                  (e.data['proration'] ?? 'period') != 'period' ||
+                  (e.data['fraction'] ?? 10000) != 10000,
+            ))) {
+      salaryResult = salaryAmount(source, start);
+      explanation.addAll(salaryResult.explanation);
+    }
     var grossChange = 0, netChange = 0;
     final originalNet = rule.gross
         ? rule.round(base, 10000 - rule.deduction, 10000)
@@ -466,55 +563,66 @@ extension IncomePlanning on Budget {
     explanation.add(
       'База ${rub(base)} ${rule.gross ? 'до удержаний' : 'на руки'}, удержания ${rule.gross ? rule.deduction / 100 : 0}%',
     );
-    for (final entry in rule.effects.entries) {
-      final effect = entry.value;
-      var denominator = 0, count = 0;
-      for (
-        var date = start;
-        date.isBefore(end);
-        date = DateTime(date.year, date.month, date.day + 1)
-      ) {
-        if (effect.calendar == 'calendar' || rule.working(date)) {
-          denominator++;
-          if (absent[entry.key]!.contains(dateKey(date))) count++;
+    if (salaryResult == null) {
+      for (final entry in rule.effects.entries) {
+        final effect = entry.value;
+        var denominator = 0, count = 0;
+        for (
+          var date = start;
+          date.isBefore(end);
+          date = DateTime(date.year, date.month, date.day + 1)
+        ) {
+          final sourceData = record(source).data, key = dateKey(date);
+          final employed =
+              (sourceData['start'] == null ||
+                  key.compareTo(sourceData['start'] as String) >= 0) &&
+              (sourceData['end'] == null ||
+                  key.compareTo(sourceData['end'] as String) <= 0);
+          if ((target == 'salary' || !rule.prorateEmployment || employed) &&
+              (effect.calendar == 'calendar' || rule.working(date))) {
+            denominator++;
+            if (absent[entry.key]!.contains(dateKey(date))) count++;
+          }
         }
-      }
-      var delta = 0;
-      if (effect.mode != 'none' && absent[entry.key]!.isNotEmpty) {
-        if (effect.mode == 'manual') {
-          delta = effect.amount;
-        } else if (denominator == 0) {
-          problems.add('Нет расчётных дней для ${absenceTypes[entry.key]}');
-          return result();
+        var delta = 0;
+        if (effect.mode != 'none' && absent[entry.key]!.isNotEmpty) {
+          if (effect.mode == 'manual') {
+            delta = effect.amount;
+          } else if (denominator == 0) {
+            problems.add('Нет расчётных дней для ${absenceTypes[entry.key]}');
+            return result();
+          } else {
+            delta = -rule.round(
+              effect.basis == 'gross' ? base : originalNet,
+              count * effect.rate,
+              denominator * 10000,
+            );
+          }
+        }
+        if (effect.basis == 'gross') {
+          grossChange += delta;
         } else {
-          delta = -rule.round(
-            effect.basis == 'gross' ? base : originalNet,
-            count * effect.rate,
-            denominator * 10000,
-          );
+          netChange += delta;
         }
+        explanation.add(
+          '${absenceTypes[entry.key]}: ${incomeModes[effect.mode]}, $count/$denominator ${effect.calendar == 'working' ? 'рабочих' : 'календарных'} дней, поправка ${rub(delta)} (${effect.basis == 'gross' ? 'к базе' : 'на руки'})',
+        );
       }
-      if (effect.basis == 'gross') {
-        grossChange += delta;
-      } else {
-        netChange += delta;
-      }
-      explanation.add(
-        '${absenceTypes[entry.key]}: ${incomeModes[effect.mode]}, $count/$denominator ${effect.calendar == 'working' ? 'рабочих' : 'календарных'} дней, поправка ${rub(delta)} (${effect.basis == 'gross' ? 'к базе' : 'на руки'})',
-      );
     }
     final adjusted = max(0, base + grossChange);
     if (adjusted > maxMoney) {
       problems.add('Расчётная база превышает допустимую сумму');
       return result();
     }
-    final net = max(
-      0,
-      (rule.gross
-              ? rule.round(adjusted, 10000 - rule.deduction, 10000)
-              : adjusted) +
-          netChange,
-    );
+    final net =
+        salaryResult?.net ??
+        max(
+          0,
+          (rule.gross
+                  ? rule.round(adjusted, 10000 - rule.deduction, 10000)
+                  : adjusted) +
+              netChange,
+        );
     if (net > maxMoney) {
       problems.add('Итоговая сумма превышает допустимую сумму');
       return result();
@@ -598,7 +706,10 @@ extension IncomePlanning on Budget {
               'day': slot.key,
               'rule': version.entity,
               'ruleVersion': version.id,
-              'confirmed': rule.confirmed && !provisional,
+              'confirmed':
+                  rule.confirmed &&
+                  !provisional &&
+                  (salaryResult?.confirmed ?? true),
               'manual': false,
               'suppressed': amount == 0,
               'calculation': explanation.join('\n'),

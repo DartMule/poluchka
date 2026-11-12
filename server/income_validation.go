@@ -35,6 +35,23 @@ func incomeDates(raw any) (map[string]bool, bool) {
 	return result, true
 }
 func validateIncomeRule(data map[string]any) bool {
+	if raw, exists := data["proration"]; exists && raw != "period" && raw != "calendar" && raw != "working" {
+		return false
+	}
+	if raw, exists := data["fraction"]; exists {
+		if _, ok := incomeInteger(raw, 0, 10000); !ok {
+			return false
+		}
+	}
+	if raw, exists := data["prorateEmployment"]; exists {
+		if _, ok := raw.(bool); !ok {
+			return false
+		}
+	}
+	if raw, exists := data["employmentCalendar"]; exists && raw != "calendar" && raw != "working" {
+		return false
+	}
+
 	if raw, exists := data["enabled"]; exists {
 		if _, ok := raw.(bool); !ok {
 			return false
@@ -60,7 +77,7 @@ func validateIncomeRule(data map[string]any) bool {
 	target, ok := data["target"].(string)
 	from, dateOK := data["from"].(string)
 	date, err := time.Parse("2006-01-02", from)
-	if !ok || !dateOK || err != nil || date.Format("2006-01-02") != from || !incomePeriodStart(target, date) {
+	if !ok || !dateOK || err != nil || date.Format("2006-01-02") != from || (!incomePeriodStart(target, date) && !(target == "salary" && (data["proration"] == "calendar" || data["proration"] == "working"))) {
 		return false
 	}
 	if _, ok := incomeInteger(data["amount"], 1, 9000000000000); !ok {
@@ -129,10 +146,18 @@ func validateIncomeRule(data map[string]any) bool {
 		}
 	}
 	effects, ok := data["effects"].(map[string]any)
-	if !ok || len(effects) != 2 {
+	if !ok || len(effects) < 2 || len(effects) > 3 {
 		return false
 	}
-	for _, kind := range []string{"vacation", "sick"} {
+	for key := range effects {
+		if key != "vacation" && key != "sick" && key != "unpaid" {
+			return false
+		}
+	}
+	for _, kind := range []string{"vacation", "sick", "unpaid"} {
+		if kind == "unpaid" && effects[kind] == nil {
+			continue
+		}
 		effect, ok := effects[kind].(map[string]any)
 		if !ok || len(effect) != 5 {
 			return false

@@ -39,9 +39,24 @@ class _IncomePanelState extends State<IncomePanel> {
         'Работодатель / источник',
         value: item?.data['name'] as String? ?? '',
       ),
+      FieldSpec(
+        'source-start',
+        'Начало работы, ГГГГ-ММ-ДД (пусто — без границы)',
+        value: item?.data['start'] as String? ?? '',
+      ),
+      FieldSpec(
+        'source-end',
+        'Окончание работы включительно (пусто — продолжается)',
+        value: item?.data['end'] as String? ?? '',
+      ),
     ],
     (v) => widget.repository.change((b) {
-      b.incomeSource(v['income-name']!, id: item?.entity);
+      b.incomeSource(
+        v['income-name']!,
+        id: item?.entity,
+        start: v['source-start']!,
+        end: v['source-end']!,
+      );
     }),
   );
 
@@ -66,8 +81,42 @@ class _IncomePanelState extends State<IncomePanel> {
         ),
       FieldSpec(
         'rule-from',
-        'Действует с начала периода, ГГГГ-ММ-ДД',
+        'Действует с даты; зарплата — по выбранному делению, ГГГГ-ММ-ДД',
         value: rule.from,
+      ),
+      FieldSpec(
+        'rule-proration',
+        'Зарплата: деление месяца по датам условий',
+        value: rule.proration,
+        choices: const {
+          'period': 'Только с начала периода',
+          'calendar': 'По календарным дням',
+          'working': 'По рабочим дням',
+        },
+      ),
+      FieldSpec(
+        'rule-fraction',
+        'Доля ставки зарплаты, %',
+        value: rule.fraction.toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'rule-employment',
+        'Премия: учитывать неполный период работы',
+        value: rule.prorateEmployment ? 'yes' : 'no',
+        choices: const {
+          'no': 'Не уменьшать за неполный период',
+          'yes': 'Учитывать даты начала и окончания',
+        },
+      ),
+      FieldSpec(
+        'rule-employment-calendar',
+        'Премия: календарь неполного периода',
+        value: rule.employmentCalendar,
+        choices: const {
+          'calendar': 'Календарные дни',
+          'working': 'Рабочие дни',
+        },
       ),
       FieldSpec(
         'rule-amount',
@@ -178,7 +227,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-mode',
           '${absenceTypes[type]}: влияние',
-          value: rule.effects[type]!.mode,
+          value: (rule.effects[type] ?? const IncomeEffect()).mode,
           choices: const {
             'none': 'Не влияет',
             'proportional': 'Уменьшает пропорционально дням',
@@ -188,7 +237,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-basis',
           '${absenceTypes[type]}: база поправки',
-          value: rule.effects[type]!.basis,
+          value: (rule.effects[type] ?? const IncomeEffect()).basis,
           choices: const {
             'gross': 'К заданной исходной базе',
             'net': 'К исходной сумме на руки',
@@ -197,7 +246,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-calendar',
           '${absenceTypes[type]}: какие дни учитывать',
-          value: rule.effects[type]!.calendar,
+          value: (rule.effects[type] ?? const IncomeEffect()).calendar,
           choices: const {
             'working': 'Рабочие по заданному календарю',
             'calendar': 'Календарные',
@@ -206,13 +255,15 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-rate',
           '${absenceTypes[type]}: доля уменьшения, %',
-          value: rule.effects[type]!.rate.toStringAsFixedKopecks(),
+          value: (rule.effects[type] ?? const IncomeEffect()).rate
+              .toStringAsFixedKopecks(),
           numeric: true,
         ),
         FieldSpec(
           '$type-amount',
           '${absenceTypes[type]}: ручная поправка, RUB (+/−)',
-          value: rule.effects[type]!.amount.toStringAsFixedKopecks(),
+          value: (rule.effects[type] ?? const IncomeEffect()).amount
+              .toStringAsFixedKopecks(),
           numeric: true,
         ),
       ],
@@ -247,6 +298,10 @@ class _IncomePanelState extends State<IncomePanel> {
             source: item == null ? v['rule-source']! : rule.source,
             target: item == null ? v['rule-target']! : rule.target,
             from: v['rule-from']!,
+            proration: v['rule-proration']!,
+            fraction: money(v['rule-fraction']!),
+            prorateEmployment: v['rule-employment'] == 'yes',
+            employmentCalendar: v['rule-employment-calendar']!,
             amount: money(v['rule-amount']!),
             enabled: v['rule-enabled'] == 'yes',
             bonusBasis: v['rule-bonus-basis'] ?? 'fixed',

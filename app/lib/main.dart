@@ -1356,6 +1356,9 @@ class ConflictOption extends StatelessWidget {
   Widget build(BuildContext context) {
     final d = version.data;
     final rule = version.kind == 'incomeRule' ? IncomeRule.fromJson(d) : null;
+    final benefit = version.kind == 'incomeAbsence' && d['benefit'] is Map
+        ? AbsenceBenefit.fromJson(d['benefit'] as Map)
+        : null;
     final title = switch (version.kind) {
       'operation' =>
         '${operationLabels[d['type']] ?? 'Операция'} · ${rub(d['amount'] as int)} · ${d['category']}',
@@ -1370,6 +1373,7 @@ class ConflictOption extends StatelessWidget {
       'review' => 'Обзор недели ${d['week']}',
       'settings' => 'Настройки напоминаний и анимации',
       'incomeSource' => 'Источник дохода «${d['name']}»',
+      'eventLink' => 'Связь с событием · ${d['label']}',
       'incomeRule' =>
         'Правила ${incomeTargets[d['target']]} · ${budget.record(d['source'] as String).data['name']}',
       'incomeAbsence' =>
@@ -1385,6 +1389,18 @@ class ConflictOption extends StatelessWidget {
       if (d['note'] is String && (d['note'] as String).isNotEmpty)
         d['note'] as String,
       if (d['deadline'] != null) 'Срок ${d['deadline']}',
+      if (version.kind == 'incomeSource')
+        'Работа ${d['start'] ?? 'без даты начала'} — ${d['end'] ?? 'продолжается'}',
+      if (version.kind == 'eventLink') ...[
+        'Событие ${absenceTypes[budget.record(d['event'] as String).data['type']]} ${budget.record(d['event'] as String).data['start']} — ${budget.record(d['event'] as String).data['end']}',
+        'Запись ${budget.record(d['record'] as String).data['name'] ?? budget.record(d['record'] as String).data['category'] ?? 'компенсация'} · ${budget.record(d['record'] as String).data['date']}',
+      ],
+      if (benefit != null) ...[
+        '${benefit.paid ? 'Оплачивается' : 'Без оплаты'}; ручная сумма ${rub(benefit.amount)}, дневная база ${rub(benefit.daily)}, ${benefit.rate / 100}%, пределы ${rub(benefit.minimum)} — ${rub(benefit.maximum)}',
+        'Выплата ${benefit.date}; ${benefit.confirmed ? 'подтверждена' : 'оценка'}; ${benefit.provisional ? 'окончание неизвестно' : 'окончание известно'}; исключены ${benefit.excluded.join(', ')}',
+        for (final p in benefit.parts)
+          'Часть ${p['date']} · ${p['amount'] == 0 ? 'остаток' : rub(p['amount'] as int)}',
+      ],
       if (version.kind == 'incomeAbsence')
         '${d['start']} — ${d['end']}; ${d['cancelled'] == true ? 'период отменён' : 'учитывается'}',
       if (version.kind == 'expected') ...[
@@ -1397,6 +1413,8 @@ class ConflictOption extends StatelessWidget {
         if (d['calculation'] is String) d['calculation'] as String,
       ],
       if (rule != null) ...[
+        'Включено: ${rule.enabled}; ставка ${rule.fraction / 100}%; деление месяца ${const {'period': 'с начала периода', 'calendar': 'календарные дни', 'working': 'рабочие дни'}[rule.proration]}',
+        'База премии ${const {'fixed': 'фиксированная', 'start': 'зарплата на начало × месяцы', 'monthly': 'зарплата по месяцам'}[rule.bonusBasis]}, доля ${rule.bonusRate / 100}%, коэффициент ${rule.factor / 100}%; неполная занятость ${rule.prorateEmployment}, ${rule.employmentCalendar == 'calendar' ? 'календарные' : 'рабочие'} дни',
         'Правила с ${rule.from}; база ${rub(rule.amount)} ${rule.gross ? 'до удержаний' : 'на руки'}',
         'Удержания ${rule.deduction.toStringAsFixedKopecks()}%; округление ${incomeRoundings[rule.rounding]}',
         'Дни и доли выплат: ${rule.payments.entries.map((e) => '${e.key} — ${e.value.toStringAsFixedKopecks()}%').join('; ')}',

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -49,7 +50,9 @@ func TestIncomePlanningSchema(t *testing.T) {
 		return map[string]any{"amount": amount, "date": "2026-11-20", "source": "job", "target": "salary", "period": "2026-11", "day": 20,
 			"rule": rule.Entity, "ruleVersion": "rule1", "confirmed": false, "manual": false, "suppressed": suppressed, "calculation": "Расчёт"}
 	}
-	expected := event("expected1", "earned:job:salary:2026-11:20", "expected", generated(0, true))
+	longCalculation := generated(0, true)
+	longCalculation["calculation"] = strings.Repeat("Расчёт;", 800)
+	expected := event("expected1", "earned:job:salary:2026-11:20", "expected", longCalculation)
 	merged, err := mergeEvents(base, []Event{absence, expected})
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +60,7 @@ func TestIncomePlanningSchema(t *testing.T) {
 	if again, err := mergeEvents(merged, []Event{source, rule, absence, expected}); err != nil || len(again) != 4 {
 		t.Fatal("idempotency", err)
 	}
-	for i, change := range []map[string]any{{"amount": 0, "suppressed": false}, {"source": 42}, {"day": 32}, {"rule": "missing"}, {"period": "2026-13"}, {"target": "annual"}, {"confirmed": "yes"}} {
+	for i, change := range []map[string]any{{"amount": 0, "suppressed": false}, {"source": 42}, {"day": 32}, {"rule": "missing"}, {"period": "2026-13"}, {"target": "annual"}, {"confirmed": "yes"}, {"calculation": strings.Repeat("x", 32001)}} {
 		data := generated(1000, false)
 		for k, v := range change {
 			data[k] = v
@@ -122,5 +125,42 @@ func TestSickBenefitParts(t *testing.T) {
 			t.Fatal("invalid accepted", key)
 		}
 		d[key] = before
+	}
+}
+
+func TestEmploymentSchema(t *testing.T) {
+	event := func(id, entity, kind string, d map[string]any) Event {
+		raw, _ := json.Marshal(d)
+		return Event{ID: id, Entity: entity, Kind: kind, Parents: []string{}, Data: raw}
+	}
+	source := event("source", "job", "incomeSource", map[string]any{"name": "Работа", "start": "2026-11-16", "end": "2027-01-15"})
+	d := incomeRuleFixture()
+	d["from"] = "2026-11-16"
+	d["proration"] = "working"
+	d["fraction"] = 5000
+	d["prorateEmployment"] = true
+	d["employmentCalendar"] = "calendar"
+	effects := d["effects"].(map[string]any)
+	effects["unpaid"] = map[string]any{"mode": "proportional", "basis": "gross", "calendar": "working", "rate": 10000, "amount": 0}
+	rule := event("rule", "rule:job:salary:2026-11-16", "incomeRule", d)
+	absence := event("absence", "absence", "incomeAbsence", map[string]any{"source": "job", "type": "unpaid", "start": "2026-11-20", "end": "2026-11-21"})
+	base, err := mergeEvents(nil, []Event{source, rule, absence})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]any{"proration": "invalid", "fraction": 10001, "prorateEmployment": "yes", "employmentCalendar": "invalid"} {
+		before := d[key]
+		d[key] = value
+		bad := event("bad", rule.Entity, "incomeRule", d)
+		bad.Parents = []string{rule.ID}
+		if _, err := mergeEvents(base, []Event{bad}); err == nil {
+			t.Fatal("invalid rule accepted", key)
+		}
+		d[key] = before
+	}
+	badSource := event("badSource", "job", "incomeSource", map[string]any{"name": "Работа", "start": "2027-01-16", "end": "2027-01-15"})
+	badSource.Parents = []string{source.ID}
+	if _, err := mergeEvents(base, []Event{badSource}); err == nil {
+		t.Fatal("reversed employment accepted")
 	}
 }

@@ -27,8 +27,8 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	}
 	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
 	allowed["eventLink"] = "event record label"
-	allowed["incomeSource"] = "name"
-	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects enabled bonusBasis bonusRate factor"
+	allowed["incomeSource"] = "name start end"
+	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects enabled bonusBasis bonusRate factor proration fraction prorateEmployment employmentCalendar"
 	allowed["incomeAbsence"] = "source type start end cancelled benefit"
 	allowed["expected"] += " confirmed suppressed manual source target period day rule ruleVersion calculation absence part"
 	for key := range data {
@@ -39,7 +39,11 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 
 	text := func(key string, required bool) bool {
 		v, ok := data[key].(string)
-		return ok && len(v) <= 4000 && (!required || strings.TrimSpace(v) != "")
+		limit := 4000
+		if e.Kind == "expected" && key == "calculation" {
+			limit = 32000
+		}
+		return ok && len(v) <= limit && (!required || strings.TrimSpace(v) != "")
 	}
 	amount := func(key string, positive bool) bool {
 		n, ok := data[key].(json.Number)
@@ -239,7 +243,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 			valid = json.Unmarshal(entities[record].Data, &linked) == nil
 			switch kinds[record] {
 			case "operation":
-				valid = valid && linked["type"] == "expense"
+				// Тип операции может измениться после привязки; связь хранит её идентичность.
 			case "payment":
 				valid = valid && linked["monthly"] != true && linked["yearly"] != true && linked["template"] == nil
 			case "expected":
@@ -250,15 +254,27 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 		}
 	case "incomeSource":
 		valid = text("name", true)
+		if _, ok := data["start"]; ok {
+			valid = valid && date("start")
+		}
+		if _, ok := data["end"]; ok {
+			valid = valid && date("end")
+		}
+		if valid && data["start"] != nil && data["end"] != nil {
+			valid = data["start"].(string) <= data["end"].(string)
+		}
 	case "incomeRule":
 		valid = reference("source", "incomeSource") && validateIncomeRule(data) &&
 			e.Entity == "rule:"+data["source"].(string)+":"+data["target"].(string)+":"+data["from"].(string)
 	case "incomeAbsence":
-		valid = reference("source", "incomeSource") && (data["type"] == "vacation" || data["type"] == "sick") && date("start") && date("end") && optionalBool("cancelled")
+		valid = reference("source", "incomeSource") && (data["type"] == "vacation" || data["type"] == "sick" || data["type"] == "unpaid") && date("start") && date("end") && optionalBool("cancelled")
 		if valid {
 			valid = data["start"].(string) <= data["end"].(string)
 			if benefit, exists := data["benefit"]; exists {
 				valid = valid && validateAbsenceBenefit(benefit, data["start"].(string), data["end"].(string))
+				if valid && data["type"] == "unpaid" {
+					valid = benefit.(map[string]any)["paid"] == false
+				}
 			}
 		}
 	case "freshness":

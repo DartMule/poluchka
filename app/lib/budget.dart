@@ -6,6 +6,7 @@ part 'income_rules.dart';
 part 'absence.dart';
 part 'cash_flow.dart';
 part 'event_expenses.dart';
+part 'employment.dart';
 
 const maxMoney = 9000000000000;
 const receiptTypes = ['refund', 'reimbursement'];
@@ -149,7 +150,10 @@ class Budget {
     for (final field in data.entries) {
       if (field.key != 'signature' &&
           field.value is String &&
-          utf8.encode(field.value as String).length > 4000) {
+          utf8.encode(field.value as String).length >
+              (kind == 'expected' && field.key == 'calculation'
+                  ? 32000
+                  : 4000)) {
         throw const FormatException('Сократите название или заметку');
       }
     }
