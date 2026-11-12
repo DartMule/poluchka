@@ -78,6 +78,13 @@ class Purchase {
   );
 }
 
+class BufferDay {
+  final String date;
+  final int? balance, missing;
+  final String? note;
+  BufferDay(this.date, this.balance, this.missing, [this.note]);
+}
+
 class Budget {
   final List<Revision> events;
   Budget([List<Revision>? events]) : events = events ?? [];
@@ -577,13 +584,15 @@ class Budget {
       throw const FormatException('Цель не найдена');
     }
     final through = nextIncome(now) ?? DateTime(now.year, now.month + 1, 0);
-    final assigned = paymentPlan(now, through)
-        .where(
-          (item) =>
-              item['goal'] == goal &&
-              !parseDate(item['date'] as String).isAfter(through),
-        )
-        .fold<int>(0, (sum, item) => sum + (item['missing'] as int));
+    final assigned =
+        paymentPlan(now, through)
+            .where(
+              (item) =>
+                  item['goal'] == goal &&
+                  !parseDate(item['date'] as String).isAfter(through),
+            )
+            .fold<int>(0, (sum, item) => sum + (item['missing'] as int)) +
+        (goal == bufferGoal ? max(0, bufferTarget - saved(goal)) : 0);
     if (amount > max(0, total - reserved(now) + assigned)) {
       throw const FormatException(
         'Недостаточно существующих денег для резерва',
@@ -688,6 +697,11 @@ class Budget {
     if (goal != null && record(goal).kind != 'goal') {
       throw const FormatException('Цель не найдена');
     }
+    if (goal != null && goal == bufferGoal) {
+      throw const FormatException(
+        'Цель подушки нельзя одновременно использовать для платежей',
+      );
+    }
     return _put('payment', {
       'name': name,
       'amount': amount,
@@ -780,6 +794,11 @@ class Budget {
     if (selectedGoal != null && record(selectedGoal).kind != 'goal') {
       throw const FormatException('Цель не найдена');
     }
+    if (selectedGoal != null && selectedGoal == bufferGoal) {
+      throw const FormatException(
+        'Цель подушки нельзя одновременно использовать для платежей',
+      );
+    }
     _put('payment', {
       'name': item['name'],
       'amount': amount,
@@ -808,7 +827,7 @@ class Budget {
     );
   }
 
-  int reserved(DateTime now) {
+  int _assignedReserves(DateTime now) {
     final through = nextIncome(now) ?? DateTime(now.year, now.month + 1, 0);
     return records(
           'goal',
@@ -822,6 +841,111 @@ class Budget {
                   ? 0
                   : item['missing'] as int),
         );
+  }
+
+  int get bufferTarget => preferences['bufferTarget'] as int? ?? 0;
+  String? get bufferGoal =>
+      bufferTarget > 0 ? preferences['bufferGoal'] as String? : null;
+  bool get bufferOverlap =>
+      bufferGoal != null &&
+      records('payment').any((e) => e.data['goal'] == bufferGoal);
+  void configureBuffer(int target, {String? goal}) {
+    _amount(target, signed: true);
+    if (target < 0) {
+      throw const FormatException('Подушка не может быть отрицательной');
+    }
+    if (target > 0 &&
+        goal != null &&
+        (record(goal).kind != 'goal' ||
+            records('payment').any((e) => e.data['goal'] == goal))) {
+      throw const FormatException(
+        'Для подушки выберите цель без связанных платежей',
+      );
+    }
+    settings({'bufferTarget': target, 'bufferGoal': target == 0 ? null : goal});
+  }
+
+  int reserved(DateTime now) =>
+      _assignedReserves(now) +
+      max(0, bufferTarget - (bufferGoal == null ? 0 : saved(bufferGoal!)));
+  int bufferFunded(DateTime now) =>
+      min(bufferTarget, max(0, total - (reserved(now) - bufferTarget)));
+  int bufferMissing(DateTime now) => bufferTarget - bufferFunded(now);
+
+  List<BufferDay> bufferCalendar(DateTime now) {
+    if (bufferTarget == 0) return [];
+    if (bufferOverlap || conflicts.isNotEmpty || receiptProblems.isNotEmpty) {
+      return [
+        BufferDay(
+          dateKey(now),
+          null,
+          null,
+          'Сначала устраните конфликты и пересечение резервов',
+        ),
+      ];
+    }
+    final today = DateTime(now.year, now.month, now.day),
+        income = nextIncome(today),
+        limit = DateTime(today.year, today.month, today.day + 30),
+        end = income != null && income.isBefore(limit) ? income : limit;
+    final payments = paymentPlan(today, end),
+        due = <String, List<Map<String, dynamic>>>{};
+    for (final item in payments) {
+      final date = parseDate(item['date'] as String);
+      if (!date.isBefore(end)) continue;
+      final key = date.isBefore(today) ? dateKey(today) : dateKey(date);
+      (due[key] ??= []).add(item);
+    }
+    int cash = total;
+    int otherGoals =
+        records('goal').fold<int>(0, (sum, goal) => sum + saved(goal.entity)) -
+        (bufferGoal == null ? 0 : min(bufferTarget, saved(bufferGoal!)));
+    final result = <BufferDay>[];
+    var month = '';
+    int plan = 0, elapsed = 0, days = 1;
+    String? missingMonth;
+    for (
+      var date = today;
+      date.isBefore(end);
+      date = DateTime(date.year, date.month, date.day + 1)
+    ) {
+      final key = monthKey(date);
+      if (key != month) {
+        month = key;
+        if (monthPlan(key) == null) missingMonth ??= key;
+        if (missingMonth == null) plan = max(0, remaining(key));
+        elapsed = 0;
+        days = DateTime(date.year, date.month + 1, 0).day - date.day + 1;
+      }
+      if (missingMonth != null) {
+        result.add(
+          BufferDay(
+            dateKey(date),
+            null,
+            null,
+            'Нет месячного плана на $missingMonth',
+          ),
+        );
+        continue;
+      }
+      // Разница накопленных округлений сохраняет точную сумму плана за месяц.
+      cash -=
+          (plan * (elapsed + 1) + days - 1) ~/ days -
+          (plan * elapsed + days - 1) ~/ days;
+      elapsed++;
+      for (final item in due[dateKey(date)] ?? <Map<String, dynamic>>[]) {
+        cash -= item['amount'] as int;
+        otherGoals -= item['funded'] as int;
+      }
+      result.add(
+        BufferDay(
+          dateKey(date),
+          cash,
+          min(bufferTarget, max(0, bufferTarget + otherGoals - cash)),
+        ),
+      );
+    }
+    return result;
   }
 
   String get operationSignature => sha256
@@ -874,6 +998,7 @@ class Budget {
         income = nextIncome(today),
         horizon = income ?? DateTime(today.year, today.month + 1, 1);
     if (income == null) reasons.add('Укажите дату следующего дохода');
+    if (bufferOverlap) reasons.add('Разделите цель подушки и резервы платежей');
     if (conflicts.isNotEmpty) {
       reasons.add('Разрешите конфликты перед достоверной оценкой');
     }
@@ -931,6 +1056,10 @@ class Budget {
       }
     }
     if (amount > free) reasons.add('Не хватает денег после резервов');
+    if (bufferTarget > 0 &&
+        (amount > free || free - amount < provision(amount))) {
+      reasons.add('Покупка нарушает защищённую финансовую подушку');
+    }
     if (amount > general) reasons.add('Превышается общий месячный бюджет');
     if (amount > categoryLeft) reasons.add('Не хватает лимита категории');
     if (free - amount < provision(amount)) {

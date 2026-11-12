@@ -230,6 +230,8 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 	events := []any{
 		event("a1", "card", "account", []string{}, map[string]any{"name": "Карта", "opening": 100000}),
 		event("g1", "goal", "goal", []string{}, map[string]any{"name": "Поездка", "target": 200000}),
+		event("bg1", "buffer-goal", "goal", []string{}, map[string]any{"name": "Подушка", "target": 20000}),
+		event("settings1", "settings", "settings", []string{}, map[string]any{"bufferTarget": 20000, "bufferGoal": "buffer-goal"}),
 		event("c1", "topup", "contribution", []string{}, map[string]any{"goal": "goal", "amount": 5000, "date": "2026-11-06"}),
 		event("p1", "plan:2026-11", "plan", []string{}, map[string]any{"month": "2026-11", "total": 40000, "limits": map[string]int{"Еда": 20000}}),
 		event("e1", "salary", "expected", []string{}, map[string]any{"amount": 100000, "date": "2026-11-15"}),
@@ -266,7 +268,7 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 	all := append(events, acknowledged, queued)
 	for i := 0; i < 2; i++ {
 		result := call("/sync", token, map[string]any{"events": all})
-		if len(result["events"].([]any)) != 19 {
+		if len(result["events"].([]any)) != 21 {
 			t.Fatal("duplicate or lost events", result)
 		}
 		for _, raw := range result["events"].([]any) {
@@ -289,6 +291,9 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 			}
 			if e["id"] == "refund2" && data["cancelled"] != true {
 				t.Fatal("receipt cancellation lost after restore")
+			}
+			if e["id"] == "settings1" && (data["bufferTarget"] != float64(20000) || data["bufferGoal"] != "buffer-goal") {
+				t.Fatal("buffer settings lost after restore")
 			}
 		}
 	}

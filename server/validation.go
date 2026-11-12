@@ -24,7 +24,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	if err := decoder.Decode(&data); err != nil || data == nil {
 		return errors.New("event data must be an object")
 	}
-	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
+	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
 	for key := range data {
 		if !strings.Contains(" "+allowed[e.Kind]+" ", " "+key+" ") {
 			return errors.New("unknown event field")
@@ -194,6 +194,12 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 		valid = date("week") && date("completed")
 	case "settings":
 		valid = true
+		if _, ok := data["bufferTarget"]; ok {
+			valid = valid && nonnegative("bufferTarget")
+		}
+		if data["bufferGoal"] != nil {
+			valid = valid && reference("bufferGoal", "goal")
+		}
 		for _, key := range []string{"animations", "evening", "weekly", "payments"} {
 			valid = valid && optionalBool(key)
 		}

@@ -927,6 +927,7 @@ class _BudgetPageState extends State<BudgetPage> {
               Text(
                 'Резервы ${rub(b.reserved(now))} · свободно ${rub(b.total - b.reserved(now))}',
               ),
+              BufferPanel(repository: repo),
               for (final a in b.records('account'))
                 ListTile(
                   title: Text(a.data['name'] as String),
@@ -1475,6 +1476,93 @@ class ConflictOption extends StatelessWidget {
       title: Text(title),
       subtitle: Text(details.join(' · ')),
       trailing: TextButton(onPressed: onChoose, child: const Text('Выбрать')),
+    );
+  }
+}
+
+class BufferPanel extends StatelessWidget {
+  final Repository repository;
+  const BufferPanel({super.key, required this.repository});
+  @override
+  Widget build(BuildContext context) {
+    final b = repository.budget, now = DateTime.now();
+    final calendar = b.bufferCalendar(now);
+    final broken = calendar.where((day) => (day.missing ?? 0) > 0).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Финансовая подушка'),
+        if (b.bufferTarget == 0)
+          const Text('Защищённый минимум отключён')
+        else ...[
+          Text(
+            'Защищено ${rub(b.bufferTarget)} · обеспечено ${rub(b.bufferFunded(now))} · не хватает ${rub(b.bufferMissing(now))}',
+          ),
+          if (b.bufferGoal != null)
+            Text('Цель: ${b.record(b.bufferGoal!).data['name']}'),
+          if (b.bufferOverlap)
+            const Text('Разделите цель подушки и резервы платежей'),
+          if (b.bufferMissing(now) > 0)
+            Text(
+              'Подушка использована или ещё не обеспечена. Для восстановления нужно ${rub(b.bufferMissing(now))}; можно пополнить счёт или пересмотреть план.',
+            ),
+          if (broken != null)
+            Text(
+              'По плану подушка уменьшится ${broken.date}: не хватает ${rub(broken.missing!)}',
+            ),
+          ExpansionTile(
+            title: const Text('Прогноз подушки по дням'),
+            children: [
+              const Text(
+                'До следующего дохода, максимум 30 дней. Ожидаемые деньги не зачисляются; учитываются планы, цели и неоплаченные платежи.',
+              ),
+              if (calendar.isEmpty)
+                const Text(
+                  'Доход ожидается сегодня. Показано текущее состояние подушки.',
+                ),
+              for (final day in calendar)
+                ListTile(
+                  title: Text(day.date),
+                  subtitle: Text(
+                    day.note ??
+                        'Прогноз денег ${rub(day.balance!)} · нехватка подушки ${rub(day.missing!)}',
+                  ),
+                ),
+            ],
+          ),
+        ],
+        TextButton(
+          onPressed: () => edit(
+            context,
+            'Настроить подушку',
+            [
+              FieldSpec(
+                'buffer-target',
+                'Защищённая сумма, RUB (0 — отключить)',
+                value: b.bufferTarget.toStringAsFixedKopecks(),
+                numeric: true,
+              ),
+              FieldSpec(
+                'buffer-goal',
+                'Связать с отдельной целью',
+                value: b.bufferGoal ?? 'none',
+                choices: {
+                  'none': 'Без связи с целью',
+                  for (final goal in b.records('goal'))
+                    goal.entity: goal.data['name'] as String,
+                },
+              ),
+            ],
+            (v) => repository.change(
+              (budget) => budget.configureBuffer(
+                money(v['buffer-target']!),
+                goal: v['buffer-goal'] == 'none' ? null : v['buffer-goal'],
+              ),
+            ),
+          ),
+          child: const Text('Настроить подушку'),
+        ),
+      ],
     );
   }
 }
