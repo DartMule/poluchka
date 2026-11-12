@@ -13,7 +13,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	if (e.Entity == "settings") != (e.Kind == "settings") {
 		return errors.New("reserved settings ID")
 	}
-	for prefix, kind := range map[string]string{"plan:": "plan", "review:": "review", "paid:": "operation", "payment:": "payment", "rule:": "incomeRule", "earned:": "expected"} {
+	for prefix, kind := range map[string]string{"plan:": "plan", "review:": "review", "paid:": "operation", "payment:": "payment", "rule:": "incomeRule", "earned:": "expected", "absencepay:": "expected"} {
 		if strings.HasPrefix(e.Entity, prefix) && e.Kind != kind {
 			return errors.New("reserved entity ID")
 		}
@@ -28,8 +28,8 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
 	allowed["incomeSource"] = "name"
 	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects"
-	allowed["incomeAbsence"] = "source type start end cancelled"
-	allowed["expected"] += " confirmed suppressed manual source target period day rule ruleVersion calculation"
+	allowed["incomeAbsence"] = "source type start end cancelled benefit"
+	allowed["expected"] += " confirmed suppressed manual source target period day rule ruleVersion calculation absence part"
 	for key := range data {
 		if !strings.Contains(" "+allowed[e.Kind]+" ", " "+key+" ") {
 			return errors.New("unknown event field")
@@ -194,6 +194,12 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 		valid = amount("amount", data["suppressed"] != true) && nonnegative("amount") && date("date") && optionalBool("closed") && optionalBool("confirmed") && optionalBool("manual") && optionalBool("suppressed")
 		_, generated := data["source"]
 		if generated {
+			if _, ok := data["absence"]; ok {
+				valid = false
+			}
+			if _, ok := data["part"]; ok {
+				valid = false
+			}
 			valid = valid && reference("source", "incomeSource") && reference("rule", "incomeRule") && text("ruleVersion", true) && text("calculation", true)
 			period, ok := data["period"].(string)
 			start, err := time.Parse("2006-01", period)
@@ -208,9 +214,17 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 				}
 				valid = json.Unmarshal(entities[data["rule"].(string)].Data, &rule) == nil && rule.Source == data["source"] && rule.Target == target
 			}
+		} else if _, linked := data["absence"]; linked {
+			part, partOK := incomeInteger(data["part"], 0, 30)
+			valid = valid && reference("absence", "incomeAbsence") && partOK && text("calculation", true) && e.Entity == "absencepay:"+fmt.Sprint(data["absence"])+":"+fmt.Sprint(part)
+			for _, key := range []string{"target", "period", "day", "rule", "ruleVersion"} {
+				if _, ok := data[key]; ok {
+					valid = false
+				}
+			}
 		} else {
-			valid = valid && !strings.HasPrefix(e.Entity, "earned:")
-			for _, key := range []string{"target", "period", "day", "rule", "ruleVersion", "calculation", "manual", "suppressed"} {
+			valid = valid && !strings.HasPrefix(e.Entity, "absencepay:") && !strings.HasPrefix(e.Entity, "earned:")
+			for _, key := range []string{"target", "period", "day", "rule", "ruleVersion", "calculation", "manual", "suppressed", "part"} {
 				if _, ok := data[key]; ok {
 					valid = false
 				}
@@ -225,6 +239,9 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 		valid = reference("source", "incomeSource") && (data["type"] == "vacation" || data["type"] == "sick") && date("start") && date("end") && optionalBool("cancelled")
 		if valid {
 			valid = data["start"].(string) <= data["end"].(string)
+			if benefit, exists := data["benefit"]; exists {
+				valid = valid && validateAbsenceBenefit(benefit, data["start"].(string), data["end"].(string))
+			}
 		}
 	case "freshness":
 		_, signatureOK := data["signature"].(string)

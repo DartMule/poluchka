@@ -272,6 +272,47 @@ class _IncomePanelState extends State<IncomePanel> {
         value: item?.data['end'] as String? ?? dateKey(DateTime.now()),
       ),
       FieldSpec(
+        'benefit-paid',
+        'Оплата периода',
+        value: (item?.data['benefit'] as Map?)?['paid'] == false ? 'no' : 'yes',
+        choices: const {'yes': 'Оплачиваемый', 'no': 'Без оплаты'},
+      ),
+      FieldSpec(
+        'benefit-amount',
+        'Ручная сумма на руки, RUB (0 при дневной базе)',
+        value: ((item?.data['benefit'] as Map?)?['amount'] as int? ?? 0)
+            .toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'benefit-daily',
+        'Дневная база на руки, RUB (0 при ручной сумме)',
+        value: ((item?.data['benefit'] as Map?)?['daily'] as int? ?? 0)
+            .toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'benefit-date',
+        'Отдельная дата выплаты, ГГГГ-ММ-ДД',
+        value:
+            (item?.data['benefit'] as Map?)?['date'] as String? ??
+            dateKey(DateTime.now()),
+      ),
+      FieldSpec(
+        'benefit-excluded',
+        'Неоплачиваемые даты через запятую',
+        value: ((item?.data['benefit'] as Map?)?['excluded'] as List? ?? [])
+            .join(','),
+      ),
+      FieldSpec(
+        'benefit-confirmed',
+        'Определённость выплаты',
+        value: (item?.data['benefit'] as Map?)?['confirmed'] == true
+            ? 'yes'
+            : 'no',
+        choices: const {'no': 'Предварительная оценка', 'yes': 'Подтверждено'},
+      ),
+      FieldSpec(
         'absence-state',
         'Состояние',
         value: item?.data['cancelled'] == true ? 'cancelled' : 'active',
@@ -289,6 +330,18 @@ class _IncomePanelState extends State<IncomePanel> {
         v['absence-end']!,
         id: item?.entity,
         cancelled: v['absence-state'] == 'cancelled',
+        benefit: AbsenceBenefit(
+          paid: v['benefit-paid'] == 'yes',
+          amount: money(v['benefit-amount']!),
+          daily: money(v['benefit-daily']!),
+          date: v['benefit-date']!,
+          excluded: v['benefit-excluded']!
+              .split(',')
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toList(),
+          confirmed: v['benefit-confirmed'] == 'yes',
+        ),
       );
     }),
   );
@@ -299,7 +352,7 @@ class _IncomePanelState extends State<IncomePanel> {
     children: [
       const Text('Расчёт ожидаемых доходов'),
       const Text(
-        'Календарь и формулы задаются вручную. Правила с новой датой применяются к новым периодам; прежние периоды сохраняются. Отпуска и больничные здесь — входные периоды для расчёта; выплаты по ним настраиваются отдельно.',
+        'Календарь и формулы задаются вручную. Изменение отсутствия обновляет его выплаты и уже рассчитанные периоды зарплаты и премий. Сохранение применяет пересчёт; пересечения нужно устранить изменением дат. Полученные деньги сохраняются.',
       ),
       for (final item in b.records('incomeSource'))
         ListTile(
@@ -367,6 +420,13 @@ class _IncomePanelState extends State<IncomePanel> {
           ListTile(
             title: Text(
               '${item.data['cancelled'] == true ? 'Отменено · ' : ''}${absenceTypes[item.data['type']]} · ${item.data['start']} — ${item.data['end']}',
+            ),
+            subtitle: Text(
+              item.data['benefit'] == null
+                  ? 'Оплата не настроена'
+                  : (item.data['benefit'] as Map)['paid'] == false
+                  ? 'Без оплаты'
+                  : 'Выплата ${(item.data['benefit'] as Map)['date']}; влияние на зарплату и премии — по правилам',
             ),
             onTap: () => editAbsence(item),
           ),

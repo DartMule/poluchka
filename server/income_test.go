@@ -67,3 +67,35 @@ func TestIncomePlanningSchema(t *testing.T) {
 		}
 	}
 }
+
+func TestAbsenceBenefitSchema(t *testing.T) {
+	fixture := func(kind string, data map[string]any) Event {
+		raw, _ := json.Marshal(data)
+		return Event{ID: kind, Entity: kind, Kind: kind, Parents: []string{}, Data: raw}
+	}
+	source := fixture("incomeSource", map[string]any{"name": "Работа"})
+	benefit := map[string]any{"paid": true, "confirmed": false, "amount": 0, "daily": 1000, "date": "2026-12-20", "excluded": []string{"2027-01-01"}}
+	absence := fixture("incomeAbsence", map[string]any{"source": source.Entity, "type": "vacation", "start": "2026-12-28", "end": "2027-01-04", "benefit": benefit})
+	expected := fixture("expected", map[string]any{"absence": absence.Entity, "part": 0, "amount": 7000, "date": "2026-12-20", "confirmed": false, "manual": false, "suppressed": false, "calculation": "Отпускные"})
+	expected.Entity = "absencepay:" + absence.Entity + ":0"
+	base, err := mergeEvents(nil, []Event{source, absence, expected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := mergeEvents(base, []Event{source, absence, expected}); err != nil || len(again) != 3 {
+		t.Fatal("repeat", err)
+	}
+	for key, value := range map[string]any{"daily": -1, "amount": 100, "date": "2026-02-30", "excluded": []string{"2026-01-01"}, "confirmed": "yes"} {
+		bad := map[string]any{}
+		for k, v := range benefit {
+			bad[k] = v
+		}
+		bad[key] = value
+		e := fixture("incomeAbsence", map[string]any{"source": source.Entity, "type": "vacation", "start": "2026-12-28", "end": "2027-01-04", "benefit": bad})
+		e.ID = "bad"
+		e.Parents = []string{absence.ID}
+		if _, err := mergeEvents(base, []Event{e}); err == nil {
+			t.Fatal("invalid benefit", key)
+		}
+	}
+}

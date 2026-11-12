@@ -132,3 +132,33 @@ func validateIncomeRule(data map[string]any) bool {
 	}
 	return true
 }
+
+func validateAbsenceBenefit(raw any, start, end string) bool {
+	d, ok := raw.(map[string]any)
+	if !ok || len(d) != 6 {
+		return false
+	}
+	if _, ok := d["paid"].(bool); !ok {
+		return false
+	}
+	if _, ok := d["confirmed"].(bool); !ok {
+		return false
+	}
+	amount, aOK := incomeInteger(d["amount"], 0, 9000000000000)
+	daily, dOK := incomeInteger(d["daily"], 0, 9000000000000)
+	date, ok := d["date"].(string)
+	parsed, err := time.Parse("2006-01-02", date)
+	excluded, eOK := incomeDates(d["excluded"])
+	first, _ := time.Parse("2006-01-02", start)
+	last, _ := time.Parse("2006-01-02", end)
+	days := int64(last.Sub(first).Hours()/24) + 1 - int64(len(excluded))
+	if !aOK || !dOK || amount > 0 && daily > 0 || !ok || err != nil || parsed.Format("2006-01-02") != date || !eOK || days < 0 || last.Sub(first).Hours() > 730*24 || daily > 0 && days > 9000000000000/daily {
+		return false
+	}
+	for day := range excluded {
+		if day < start || day > end {
+			return false
+		}
+	}
+	return true
+}

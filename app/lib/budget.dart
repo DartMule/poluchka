@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 
 part 'income_rules.dart';
+part 'absence.dart';
 
 const maxMoney = 9000000000000;
 const receiptTypes = ['refund', 'reimbursement'];
@@ -645,7 +646,10 @@ class Budget {
     bool? confirmed,
   }) {
     final previous = id == null ? <String, dynamic>{} : record(id).data;
-    _amount(amount, signed: previous['source'] != null);
+    _amount(
+      amount,
+      signed: previous['source'] != null || previous['absence'] != null,
+    );
     if (amount < 0) {
       throw const FormatException(
         'Ожидаемая сумма не может быть отрицательной',
@@ -658,8 +662,9 @@ class Budget {
       'date': date,
       'closed': ?closed,
       'confirmed': ?confirmed,
-      if (previous['source'] != null) 'suppressed': amount == 0,
-      if (previous['source'] != null &&
+      if (previous['source'] != null || previous['absence'] != null)
+        'suppressed': amount == 0,
+      if ((previous['source'] != null || previous['absence'] != null) &&
           (previous['amount'] != amount ||
               previous['date'] != date ||
               (confirmed != null && confirmed != previous['confirmed'])))

@@ -251,19 +251,28 @@ extension IncomePlanning on Budget {
     String end, {
     String? id,
     bool cancelled = false,
+    AbsenceBenefit? benefit,
   }) {
     if (record(source).kind != 'incomeSource' ||
         !absenceTypes.containsKey(type) ||
         parseDate(end).isBefore(parseDate(start))) {
       throw const FormatException('Проверьте источник, тип и даты отсутствия');
     }
-    return _put('incomeAbsence', {
+    benefit?.validate(start, end);
+    final next = copy();
+    final result = next._put('incomeAbsence', {
       'source': source,
       'type': type,
       'start': start,
       'end': end,
       'cancelled': cancelled,
+      if (benefit != null) 'benefit': benefit.toJson(),
     }, id: id);
+    if (benefit != null) {
+      next.refreshAbsence(result);
+    }
+    merge(next.events);
+    return result;
   }
 
   String get incomeSignature => sha256
@@ -526,6 +535,13 @@ extension IncomePlanning on Budget {
 
   void resetIncomeOverride(String id) {
     final d = record(id).data;
+    if (d['absence'] != null) {
+      final next = copy();
+      next._put('expected', {...d, 'manual': false}, id: id);
+      next.refreshAbsence(d['absence'] as String);
+      merge(next.events);
+      return;
+    }
     if (d['source'] == null) throw const FormatException('Это ручное ожидание');
     final preview = incomePreview(
       d['source'] as String,
