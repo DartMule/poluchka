@@ -11,6 +11,7 @@ import 'reminders.dart';
 import 'receipt_dialog.dart';
 import 'entry_dialog.dart';
 import 'income_panel.dart';
+import 'cash_flow_panel.dart';
 export 'entry_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -1016,7 +1017,10 @@ class _BudgetPageState extends State<BudgetPage> {
               const Divider(),
               ExpansionTile(
                 title: const Text('Настроить расчёт доходов'),
-                children: [IncomePanel(repository: repo)],
+                children: [
+                  IncomePanel(repository: repo),
+                  CashFlowPanel(budget: b),
+                ],
               ),
             ],
             if (widget.page == 3) PurchasePanel(repository: repo),

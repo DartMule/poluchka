@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 
 part 'income_rules.dart';
 part 'absence.dart';
+part 'cash_flow.dart';
 
 const maxMoney = 9000000000000;
 const receiptTypes = ['refund', 'reimbursement'];

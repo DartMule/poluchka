@@ -1,0 +1,129 @@
+part of 'budget.dart';
+
+class CashDay {
+  final String date;
+  final int incoming, outgoing;
+  final int? balance, available;
+  final List<String> reasons;
+  CashDay(
+    this.date,
+    this.incoming,
+    this.outgoing,
+    this.balance,
+    this.available,
+    this.reasons,
+  );
+}
+
+class CashForecast {
+  final List<CashDay> days;
+  final List<Revision> incomes;
+  final List<String> problems;
+  CashForecast(this.days, this.incomes, this.problems);
+  CashDay? get firstGap =>
+      days.where((e) => e.available != null && e.available! < 0).firstOrNull;
+}
+
+extension CashPlanning on Budget {
+  CashForecast cashForecast(DateTime now, DateTime through) {
+    final start = parseDate(dateKey(now)), end = parseDate(dateKey(through));
+    if (end.isBefore(start) || end.difference(start).inDays > 366) {
+      throw const FormatException('Горизонт календаря — от 1 до 367 дней');
+    }
+    final problems = <String>[...receiptProblems];
+    if (conflicts.isNotEmpty || bufferOverlap) {
+      problems.add('Разрешите конфликты и пересечение резервов');
+    }
+    final incomes = expectations
+        .where(
+          (e) =>
+              e.data['closed'] != true &&
+              e.data['suppressed'] != true &&
+              e.data['confirmed'] != false &&
+              expectedDifference(e.entity) > 0 &&
+              (e.data['date'] as String).compareTo(dateKey(end)) <= 0,
+        )
+        .toList();
+    final due = <String, List<Map<String, dynamic>>>{},
+        incoming = <String, List<Revision>>{};
+    for (final e in incomes) {
+      final date = e.data['date'] as String;
+      if (date.compareTo(dateKey(start)) < 0) {
+        problems.add('Задержано ${e.data['date']}: уточните дату ${e.entity}');
+        continue;
+      }
+      (incoming[date] ??= []).add(e);
+    }
+    for (final p in paymentPlan(start, end)) {
+      if ((p['date'] as String).compareTo(dateKey(end)) > 0) continue;
+      final date = (p['date'] as String).compareTo(dateKey(start)) < 0
+          ? dateKey(start)
+          : p['date'] as String;
+      (due[date] ??= []).add(p);
+    }
+    int cash = total;
+    int protected =
+        records('goal').fold<int>(0, (sum, e) => sum + saved(e.entity)) +
+        max(0, bufferTarget - (bufferGoal == null ? 0 : saved(bufferGoal!)));
+    final days = <CashDay>[];
+    var month = '', plan = 0, count = 1, elapsed = 0;
+    var known = problems.where((p) => !p.startsWith('Задержано')).isEmpty;
+    for (
+      var date = start;
+      !date.isAfter(end);
+      date = DateTime(date.year, date.month, date.day + 1)
+    ) {
+      final key = dateKey(date), reasons = <String>[];
+      if (month != monthKey(date)) {
+        month = monthKey(date);
+        elapsed = 0;
+        count = DateTime(date.year, date.month + 1, 0).day - date.day + 1;
+        if (monthPlan(month) == null) {
+          known = false;
+          problems.add('Нет месячного плана на $month');
+        }
+        plan = monthPlan(month) == null ? 0 : max(0, remaining(month));
+      }
+      var added = 0;
+      for (final e in incoming[key] ?? <Revision>[]) {
+        final amount = expectedDifference(e.entity);
+        added += amount;
+        reasons.add(
+          '+ ${rub(amount)} · ${e.data['target'] == null
+              ? e.data['absence'] == null
+                    ? 'поступление'
+                    : 'выплата за отсутствие'
+              : incomeTargets[e.data['target']]} · ${e.data['calculation'] ?? e.entity}',
+        );
+      }
+      cash += added;
+      var spent =
+          (plan * (elapsed + 1) + count - 1) ~/ count -
+          (plan * elapsed + count - 1) ~/ count;
+      elapsed++;
+      if (spent > 0) reasons.add('Повседневный план ${rub(spent)}');
+      for (final p in due[key] ?? <Map<String, dynamic>>[]) {
+        spent += p['amount'] as int;
+        protected -= p['funded'] as int;
+        reasons.add(
+          '${p['name']}: ${rub(p['amount'] as int)}; освобождён резерв ${rub(p['funded'] as int)}',
+        );
+      }
+      cash -= spent;
+      if (protected > 0) {
+        reasons.add('Защищено целями и подушкой ${rub(protected)}');
+      }
+      days.add(
+        CashDay(
+          key,
+          added,
+          spent,
+          known ? cash : null,
+          known ? cash - protected : null,
+          reasons,
+        ),
+      );
+    }
+    return CashForecast(days, incomes, problems);
+  }
+}
