@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'budget.dart';
 import 'repository.dart';
 import 'reminders.dart';
+import 'receipt_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 
 const operationLabels = {
@@ -15,6 +16,8 @@ const operationLabels = {
   'income': 'Доход',
   'transfer': 'Перевод',
   'adjustment': 'Сверка',
+  'refund': 'Возврат',
+  'reimbursement': 'Возмещение',
 };
 
 Future<void> main() async {
@@ -525,6 +528,22 @@ class _BudgetPageState extends State<BudgetPage> {
       );
     }
     final selectedType = type;
+    if (d['cancelled'] == true) {
+      return edit(
+        context,
+        'Восстановить отменённую запись',
+        const [],
+        (_) =>
+            repo.change((b) => b.cancelOperation(op!.entity, cancelled: false)),
+      );
+    }
+    if (receiptTypes.contains(type)) {
+      return showDialog<void>(
+        context: context,
+        builder: (_) =>
+            ReceiptDialog(repository: repo, type: selectedType, operation: op),
+      );
+    }
     return edit(
       context,
       op == null
@@ -581,6 +600,16 @@ class _BudgetPageState extends State<BudgetPage> {
             value: d['date'] as String? ?? today,
           ),
         FieldSpec('note', 'Заметка', value: d['note'] as String? ?? ''),
+        if (op != null && type == 'expense')
+          const FieldSpec(
+            'state',
+            'Состояние записи',
+            value: 'active',
+            choices: {
+              'active': 'Сохранить запись',
+              'cancelled': 'Отменить запись',
+            },
+          ),
         if (type == 'income')
           FieldSpec(
             'expected',
@@ -610,6 +639,7 @@ class _BudgetPageState extends State<BudgetPage> {
             payment: d['payment'] as String?,
             expected: v['expected'] == 'none' ? null : v['expected'],
             goal: d['goal'] as String?,
+            cancelled: v['state'] == 'cancelled',
           );
         }
       }),
@@ -859,7 +889,7 @@ class _BudgetPageState extends State<BudgetPage> {
         );
     final operations =
         b
-            .records('operation')
+            .records('operation', includeCancelled: true)
             .where((o) => (o.data['date'] as String).startsWith(month))
             .toList()
           ..sort(
@@ -887,6 +917,7 @@ class _BudgetPageState extends State<BudgetPage> {
           key: ValueKey(widget.page),
           padding: const EdgeInsets.all(20),
           children: [
+            for (final issue in b.receiptProblems) Text(issue),
             if (widget.page == 0) ...[
               Text(
                 'Всего ${rub(b.total)}',
@@ -921,6 +952,15 @@ class _BudgetPageState extends State<BudgetPage> {
                 onPressed: () => operation(null, 'transfer'),
                 child: const Text('Перевести между счетами'),
               ),
+              for (final type in receiptTypes)
+                OutlinedButton(
+                  onPressed: () => operation(null, type),
+                  child: Text(
+                    type == 'refund'
+                        ? 'Записать возврат'
+                        : 'Записать возмещение',
+                  ),
+                ),
               const Text('Недавние категории'),
               Wrap(
                 spacing: 8,
@@ -957,13 +997,18 @@ class _BudgetPageState extends State<BudgetPage> {
               Text(
                 'Расходы ${rub(b.expenses(month))} · Доходы ${rub(b.income(month))}',
               ),
+              Text(
+                'Возвраты ${rub(b.receiptTotal(month, 'refund'))} · Возмещения ${rub(b.receiptTotal(month, 'reimbursement'))}',
+              ),
               for (final op in operations)
                 ListTile(
                   title: Text(
-                    '${operationLabels[op.data['type']] ?? 'Операция'} · ${rub(op.data['amount'] as int)} · ${op.data['category']}',
+                    '${op.data['cancelled'] == true ? 'Отменено · ' : ''}${operationLabels[op.data['type']] ?? 'Операция'} · ${rub(op.data['amount'] as int)} · ${op.data['category']}',
                   ),
                   subtitle: Text(
-                    '${op.data['date']} · ${accounts[op.data['account']]}${op.data['to'] == null ? '' : ' → ${accounts[op.data['to']]}'}\n${op.data['note']}',
+                    '${op.data['date']} · ${accounts[op.data['account']]}${op.data['to'] == null ? '' : ' → ${accounts[op.data['to']]}'}\n${op.data['note']}'
+                    '${op.data['type'] == 'expense' ? '\nВозвращено/возмещено ${rub(b.credited(op.entity))}' : ''}'
+                    '${(op.data['allocations'] as Map? ?? {}).entries.map((entry) => '\n${b.record(entry.key as String).data['date']} · ${b.record(entry.key as String).data['category']} · ${rub(entry.value as int)}').join()}',
                   ),
                   onTap:
                       op.data['type'] == 'adjustment' &&
@@ -1188,11 +1233,6 @@ class _BudgetPageState extends State<BudgetPage> {
       ),
     );
   }
-}
-
-extension KopecksText on int {
-  String toStringAsFixedKopecks() =>
-      '${this < 0 ? '-' : ''}${abs() ~/ 100}.${(abs() % 100).toString().padLeft(2, '0')}';
 }
 
 class PurchasePanel extends StatefulWidget {

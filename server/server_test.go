@@ -240,6 +240,9 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 		event("o1", "expense", "operation", []string{}, operation(1000)),
 		event("o2", "expense", "operation", []string{"o1"}, operation(2000)),
 		event("o3", "expense", "operation", []string{"o1"}, operation(3000)),
+		event("refund1", "returned", "operation", []string{}, map[string]any{"type": "refund", "account": "card", "amount": 500, "date": "2026-11-06", "category": "", "note": "", "allocations": map[string]int{"expense": 500}}),
+		event("compensation1", "compensation", "operation", []string{}, map[string]any{"type": "reimbursement", "account": "card", "amount": 1000, "date": "2026-11-06", "category": "", "note": "", "allocations": map[string]int{"expense": 300, "paid:rent:2026-11-10": 700}}),
+		event("refund2", "returned", "operation", []string{"refund1"}, map[string]any{"type": "refund", "account": "card", "amount": 500, "date": "2026-11-06", "category": "", "note": "", "allocations": map[string]int{"expense": 500}, "cancelled": true}),
 		event("f1", "fresh", "freshness", []string{}, map[string]any{"date": "2026-11-06", "signature": "o2"}),
 		event("r1", "review:2026-11-02", "review", []string{}, map[string]any{"week": "2026-11-02", "completed": "2026-11-06"}),
 	}
@@ -263,7 +266,7 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 	all := append(events, acknowledged, queued)
 	for i := 0; i < 2; i++ {
 		result := call("/sync", token, map[string]any{"events": all})
-		if len(result["events"].([]any)) != 16 {
+		if len(result["events"].([]any)) != 19 {
 			t.Fatal("duplicate or lost events", result)
 		}
 		for _, raw := range result["events"].([]any) {
@@ -280,6 +283,12 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 			}
 			if e["id"] == "paid1" && (data["goal"] != "goal" || data["released"].(map[string]any)["topup"] != float64(5000)) {
 				t.Fatal("released reserve lost after restore")
+			}
+			if e["id"] == "compensation1" && data["allocations"].(map[string]any)["expense"] != float64(300) {
+				t.Fatal("reimbursement allocations lost after restore")
+			}
+			if e["id"] == "refund2" && data["cancelled"] != true {
+				t.Fatal("receipt cancellation lost after restore")
 			}
 		}
 	}

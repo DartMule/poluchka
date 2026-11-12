@@ -340,9 +340,11 @@ func mergeEvents(existing, incoming []Event) ([]Event, error) {
 	result := append([]Event{}, existing...)
 	byID := map[string]Event{}
 	entityKinds := map[string]string{}
+	byEntity := map[string]Event{}
 	for _, e := range existing {
 		byID[e.ID] = e
 		entityKinds[e.Entity] = e.Kind
+		byEntity[e.Entity] = e
 	}
 	kinds := map[string]bool{"account": true, "operation": true, "plan": true, "payment": true, "goal": true, "contribution": true, "expected": true, "freshness": true, "review": true, "settings": true}
 	for _, e := range incoming {
@@ -360,7 +362,7 @@ func mergeEvents(existing, incoming []Event) ([]Event, error) {
 			}
 			continue
 		}
-		if err := validateEvent(e, entityKinds); err != nil {
+		if err := validateEvent(e, entityKinds, byEntity); err != nil {
 			return nil, err
 		}
 		for _, parent := range e.Parents {
@@ -371,6 +373,7 @@ func mergeEvents(existing, incoming []Event) ([]Event, error) {
 		}
 		byID[e.ID] = e
 		entityKinds[e.Entity] = e.Kind
+		byEntity[e.Entity] = e
 		result = append(result, e)
 	}
 	return result, nil

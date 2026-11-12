@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 
 const maxMoney = 9000000000000;
+const receiptTypes = ['refund', 'reimbursement'];
+const incomingTypes = ['income', ...receiptTypes];
 int money(String value) {
   if (value.length > 32) throw const FormatException('Слишком большая сумма');
   final text = value.trim().replaceAll(',', '.');
@@ -100,8 +102,14 @@ class Budget {
 
   List<Revision> get conflicts =>
       heads.values.where((v) => v.length > 1).expand((v) => v).toList();
-  List<Revision> records(String kind) =>
-      heads.values.map((v) => v.first).where((e) => e.kind == kind).toList();
+  List<Revision> records(String kind, {bool includeCancelled = false}) => heads
+      .values
+      .map((v) => v.first)
+      .where(
+        (e) =>
+            e.kind == kind && (includeCancelled || e.data['cancelled'] != true),
+      )
+      .toList();
   Revision record(String id) =>
       heads[id]?.first ?? (throw const FormatException('Запись не найдена'));
   void merge(List<Revision> incoming) {
@@ -201,25 +209,76 @@ class Budget {
     String? payment,
     String? expected,
     String? goal,
+    Map<String, int>? allocations,
+    bool cancelled = false,
   }) {
     parseDate(date);
     _amount(amount, signed: type == 'adjustment');
     if (record(account).kind != 'account') {
       throw const FormatException('Выберите счёт');
     }
-    if (!['expense', 'income', 'transfer', 'adjustment'].contains(type)) {
+    if (![
+      'expense',
+      'income',
+      'transfer',
+      'adjustment',
+      ...receiptTypes,
+    ].contains(type)) {
       throw const FormatException('Неизвестный тип');
     }
     if (type == 'expense' && category.trim().isEmpty) {
       throw const FormatException('Выберите категорию');
+    }
+    if (payment != null && type != 'expense') {
+      throw const FormatException('Оплата обязательства должна быть расходом');
     }
     if (type == 'transfer' &&
         (to == account || to == null || record(to).kind != 'account')) {
       throw const FormatException('Выберите другой счёт получения');
     }
     if (expected != null &&
-        (type != 'income' || record(expected).kind != 'expected')) {
-      throw const FormatException('Связать с ожиданием можно только доход');
+        (!incomingTypes.contains(type) ||
+            record(expected).kind != 'expected')) {
+      throw const FormatException(
+        'Связать с ожиданием можно только поступление',
+      );
+    }
+    if (id != null &&
+        credited(id) > 0 &&
+        (type != 'expense' || cancelled || amount < credited(id))) {
+      throw const FormatException(
+        'Сначала исправьте или отмените связанные возвраты и возмещения',
+      );
+    }
+    if (receiptTypes.contains(type)) {
+      if (allocations == null ||
+          allocations.isEmpty ||
+          (type == 'refund' && allocations.length != 1) ||
+          allocations.values.fold<int>(0, (sum, value) => sum + value) !=
+              amount) {
+        throw const FormatException('Распределите сумму по исходным расходам');
+      }
+      for (final entry in allocations.entries) {
+        _amount(entry.value);
+        final source = record(entry.key);
+        if (entry.key == id ||
+            source.kind != 'operation' ||
+            source.data['type'] != 'expense') {
+          throw const FormatException('Выберите исходный расход');
+        }
+        if (!cancelled &&
+            (source.data['cancelled'] == true ||
+                entry.value + credited(entry.key, except: id) >
+                    (source.data['amount'] as int))) {
+          throw const FormatException(
+            'Возвраты и возмещения не могут превышать исходный расход',
+          );
+        }
+      }
+    } else if (allocations != null) {
+      throw const FormatException(
+        'Распределение доступно только для возвратов и возмещений',
+      );
     }
     final released = <String, int>{};
     if (goal != null) {
@@ -255,6 +314,8 @@ class Budget {
       'expected': ?expected,
       'goal': ?goal,
       if (goal != null) 'released': released,
+      'allocations': ?allocations,
+      if (cancelled) 'cancelled': true,
     }, id: id);
   }
 
@@ -279,16 +340,80 @@ class Budget {
       payment: d['payment'] as String?,
       expected: d['expected'] as String?,
       goal: d['goal'] as String?,
+      allocations: d['allocations'] == null
+          ? null
+          : Map<String, int>.from(d['allocations'] as Map),
+      cancelled: d['cancelled'] == true,
+    );
+  }
+
+  int credited(String expense, {String? except}) => records('operation')
+      .where((e) => e.entity != except && receiptTypes.contains(e.data['type']))
+      .fold(
+        0,
+        (sum, e) =>
+            sum + ((e.data['allocations'] as Map)[expense] as int? ?? 0),
+      );
+
+  int receiptTotal(String month, String type) => records('operation')
+      .where(
+        (e) =>
+            e.data['type'] == type &&
+            (e.data['date'] as String).startsWith(month),
+      )
+      .fold(0, (sum, e) => sum + (e.data['amount'] as int));
+
+  List<String> get receiptProblems {
+    final result = <String>{};
+    for (final op in records(
+      'operation',
+    ).where((e) => receiptTypes.contains(e.data['type']))) {
+      for (final id in (op.data['allocations'] as Map).keys.cast<String>()) {
+        final source = heads[id]?.first;
+        if (source == null ||
+            source.data['type'] != 'expense' ||
+            source.data['cancelled'] == true ||
+            credited(id) > (source.data['amount'] as int)) {
+          result.add(
+            'Уточните возвраты и возмещения для расхода ${source?.data['date'] ?? ''} · ${source?.data['category'] ?? ''}',
+          );
+        }
+      }
+    }
+    return result.toList();
+  }
+
+  void cancelOperation(String id, {bool cancelled = true}) {
+    final op = record(id), d = op.data;
+    if (op.kind != 'operation') {
+      throw const FormatException('Выберите операцию');
+    }
+    operation(
+      d['type'] as String,
+      d['account'] as String,
+      d['amount'] as int,
+      d['date'] as String,
+      category: d['category'] as String,
+      note: d['note'] as String,
+      to: d['to'] as String?,
+      id: id,
+      payment: d['payment'] as String?,
+      expected: d['expected'] as String?,
+      goal: d['goal'] as String?,
+      allocations: d['allocations'] == null
+          ? null
+          : Map<String, int>.from(d['allocations'] as Map),
+      cancelled: cancelled,
     );
   }
 
   void linkIncome(String id, String? expected) {
     final op = record(id), d = op.data;
-    if (op.kind != 'operation' || d['type'] != 'income') {
-      throw const FormatException('Выберите операцию дохода');
+    if (op.kind != 'operation' || !incomingTypes.contains(d['type'])) {
+      throw const FormatException('Выберите поступление');
     }
     operation(
-      'income',
+      d['type'] as String,
       d['account'] as String,
       d['amount'] as int,
       d['date'] as String,
@@ -296,6 +421,10 @@ class Budget {
       note: d['note'] as String,
       id: id,
       expected: expected,
+      allocations: d['allocations'] == null
+          ? null
+          : Map<String, int>.from(d['allocations'] as Map),
+      cancelled: d['cancelled'] == true,
     );
   }
 
@@ -322,6 +451,19 @@ class Budget {
         final d = op.data;
         if (everyday && d['payment'] != null) return sum;
         if (!(d['date'] as String).startsWith(month)) return sum;
+        if (receiptTypes.contains(d['type'])) {
+          for (final entry in Map<String, int>.from(
+            d['allocations'] as Map,
+          ).entries) {
+            final source = heads[entry.key]?.first;
+            if (source == null || source.data['type'] != 'expense') continue;
+            if (everyday && source.data['payment'] != null) continue;
+            if (category == null || source.data['category'] == category) {
+              sum -= entry.value;
+            }
+          }
+          return sum;
+        }
         final unresolved =
             d['type'] == 'adjustment' && (d['amount'] as int) < 0;
         if (category != null &&
@@ -495,7 +637,9 @@ class Budget {
 
   List<Revision> receivedIncomes(String expected) => records('operation')
       .where(
-        (e) => e.data['type'] == 'income' && e.data['expected'] == expected,
+        (e) =>
+            incomingTypes.contains(e.data['type']) &&
+            e.data['expected'] == expected,
       )
       .toList();
   int received(String expected) => receivedIncomes(
@@ -578,7 +722,8 @@ class Budget {
           'key': key,
           'template': p.entity,
         };
-        if (heads['paid:$key'] == null &&
+        if ((heads['paid:$key'] == null ||
+                heads['paid:$key']!.first.data['cancelled'] == true) &&
             (!parseDate(item['date'] as String).isAfter(through) || !found)) {
           result.add(item);
           found = true;
@@ -649,7 +794,7 @@ class Budget {
 
   void pay(Map<String, dynamic> item, String account, int actual, String date) {
     final id = 'paid:${item['key']}';
-    if (heads.containsKey(id)) return;
+    if (heads.containsKey(id) && record(id).data['cancelled'] != true) return;
     operation(
       'expense',
       account,
@@ -725,7 +870,7 @@ class Budget {
     if (category.isEmpty) {
       throw const FormatException('Укажите категорию покупки');
     }
-    final reasons = <String>[],
+    final reasons = <String>[...receiptProblems],
         income = nextIncome(today),
         horizon = income ?? DateTime(today.year, today.month + 1, 1);
     if (income == null) reasons.add('Укажите дату следующего дохода');
@@ -814,4 +959,9 @@ String _canonical(dynamic value) {
   }
   if (value is List) return '[${value.map(_canonical).join(',')}]';
   return jsonEncode(value);
+}
+
+extension KopecksText on int {
+  String toStringAsFixedKopecks() =>
+      '${this < 0 ? '-' : ''}${abs() ~/ 100}.${(abs() % 100).toString().padLeft(2, '0')}';
 }

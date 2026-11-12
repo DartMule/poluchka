@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func validateEvent(e Event, kinds map[string]string) error {
+func validateEvent(e Event, kinds map[string]string, entities map[string]Event) error {
 	if (e.Entity == "settings") != (e.Kind == "settings") {
 		return errors.New("reserved settings ID")
 	}
@@ -24,7 +24,7 @@ func validateEvent(e Event, kinds map[string]string) error {
 	if err := decoder.Decode(&data); err != nil || data == nil {
 		return errors.New("event data must be an object")
 	}
-	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
+	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
 	for key := range data {
 		if !strings.Contains(" "+allowed[e.Kind]+" ", " "+key+" ") {
 			return errors.New("unknown event field")
@@ -73,11 +73,37 @@ func validateEvent(e Event, kinds map[string]string) error {
 		valid = text("name", true) && amount("opening", false) && optionalBool("cash")
 	case "operation":
 		kind, _ := data["type"].(string)
-		valid = reference("account", "account") && date("date") && amount("amount", kind != "adjustment") && text("category", false) && text("note", false)
+		valid = reference("account", "account") && date("date") && amount("amount", kind != "adjustment") && text("category", false) && text("note", false) && optionalBool("cancelled")
 		switch kind {
 		case "expense":
 			valid = valid && text("category", true)
 		case "income", "adjustment":
+		case "refund", "reimbursement":
+			allocations, ok := data["allocations"].(map[string]any)
+			valid = valid && ok && len(allocations) > 0 && (kind != "refund" || len(allocations) == 1)
+			if valid {
+				total, _ := data["amount"].(json.Number).Int64()
+				var sum int64
+				for id, raw := range allocations {
+					n, ok := raw.(json.Number)
+					if !ok {
+						return errors.New("invalid reimbursement allocation")
+					}
+					v, err := n.Int64()
+					var source struct {
+						Type string `json:"type"`
+					}
+					if err != nil || v <= 0 || v > total || kinds[id] != "operation" || id == e.Entity ||
+						json.Unmarshal(entities[id].Data, &source) != nil || source.Type != "expense" {
+						return errors.New("invalid source expense")
+					}
+					sum += v
+					if sum > total {
+						return errors.New("allocations exceed receipt")
+					}
+				}
+				valid = sum == total
+			}
 		case "transfer":
 			valid = valid && reference("to", "account") && data["to"] != data["account"]
 		default:
@@ -87,10 +113,13 @@ func validateEvent(e Event, kinds map[string]string) error {
 			valid = false
 		}
 		if _, ok := data["payment"]; ok {
-			valid = valid && text("payment", true)
+			valid = valid && kind == "expense" && text("payment", true)
 		}
 		if _, ok := data["expected"]; ok {
-			valid = valid && kind == "income" && reference("expected", "expected")
+			valid = valid && (kind == "income" || kind == "refund" || kind == "reimbursement") && reference("expected", "expected")
+		}
+		if _, ok := data["allocations"]; ok && kind != "refund" && kind != "reimbursement" {
+			valid = false
 		}
 		_, hasGoal := data["goal"]
 		_, hasReleased := data["released"]
