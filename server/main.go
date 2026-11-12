@@ -346,7 +346,7 @@ func mergeEvents(existing, incoming []Event) ([]Event, error) {
 		entityKinds[e.Entity] = e.Kind
 		byEntity[e.Entity] = e
 	}
-	kinds := map[string]bool{"account": true, "operation": true, "plan": true, "payment": true, "goal": true, "contribution": true, "expected": true, "freshness": true, "review": true, "settings": true, "incomeSource": true, "incomeRule": true, "incomeAbsence": true}
+	kinds := map[string]bool{"account": true, "operation": true, "plan": true, "payment": true, "goal": true, "contribution": true, "expected": true, "freshness": true, "review": true, "settings": true, "incomeSource": true, "incomeRule": true, "incomeAbsence": true, "eventLink": true}
 	for _, e := range incoming {
 		if kind, ok := entityKinds[e.Entity]; ok && kind != e.Kind {
 			return nil, errors.New("entity type changed")

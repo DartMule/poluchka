@@ -12,6 +12,7 @@ import 'receipt_dialog.dart';
 import 'entry_dialog.dart';
 import 'income_panel.dart';
 import 'cash_flow_panel.dart';
+import 'event_expenses_panel.dart';
 export 'entry_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -1019,6 +1020,7 @@ class _BudgetPageState extends State<BudgetPage> {
                 title: const Text('Настроить расчёт доходов'),
                 children: [
                   IncomePanel(repository: repo),
+                  EventExpensesPanel(repository: repo),
                   CashFlowPanel(budget: b),
                 ],
               ),

@@ -13,7 +13,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	if (e.Entity == "settings") != (e.Kind == "settings") {
 		return errors.New("reserved settings ID")
 	}
-	for prefix, kind := range map[string]string{"plan:": "plan", "review:": "review", "paid:": "operation", "payment:": "payment", "rule:": "incomeRule", "earned:": "expected", "absencepay:": "expected"} {
+	for prefix, kind := range map[string]string{"plan:": "plan", "review:": "review", "paid:": "operation", "payment:": "payment", "rule:": "incomeRule", "earned:": "expected", "absencepay:": "expected", "eventlink:": "eventLink"} {
 		if strings.HasPrefix(e.Entity, prefix) && e.Kind != kind {
 			return errors.New("reserved entity ID")
 		}
@@ -26,6 +26,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 		return errors.New("event data must be an object")
 	}
 	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
+	allowed["eventLink"] = "event record label"
 	allowed["incomeSource"] = "name"
 	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects enabled bonusBasis bonusRate factor"
 	allowed["incomeAbsence"] = "source type start end cancelled benefit"
@@ -228,6 +229,23 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 				if _, ok := data[key]; ok {
 					valid = false
 				}
+			}
+		}
+	case "eventLink":
+		record, ok := data["record"].(string)
+		valid = ok && reference("event", "incomeAbsence") && text("label", false) && e.Entity == "eventlink:"+record
+		if valid {
+			var linked map[string]any
+			valid = json.Unmarshal(entities[record].Data, &linked) == nil
+			switch kinds[record] {
+			case "operation":
+				valid = valid && linked["type"] == "expense"
+			case "payment":
+				valid = valid && linked["monthly"] != true && linked["yearly"] != true && linked["template"] == nil
+			case "expected":
+				valid = valid && linked["source"] == nil && linked["absence"] == nil
+			default:
+				valid = false
 			}
 		}
 	case "incomeSource":
