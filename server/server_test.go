@@ -229,6 +229,10 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 	}
 	events := []any{
 		event("a1", "card", "account", []string{}, map[string]any{"name": "Карта", "opening": 100000}),
+		event("job1", "job", "incomeSource", []string{}, map[string]any{"name": "Работа"}),
+		event("rule1", "rule:job:salary:2026-11-01", "incomeRule", []string{}, incomeRuleFixture()),
+		event("absence1", "absence", "incomeAbsence", []string{}, map[string]any{"source": "job", "type": "vacation", "start": "2026-11-01", "end": "2026-11-05", "cancelled": false}),
+		event("earned1", "earned:job:salary:2026-11:20", "expected", []string{}, map[string]any{"amount": 52200, "date": "2026-11-20", "source": "job", "target": "salary", "period": "2026-11", "day": 20, "rule": "rule:job:salary:2026-11-01", "ruleVersion": "rule1", "confirmed": false, "manual": false, "suppressed": false, "calculation": "Расчёт по правилам"}),
 		event("g1", "goal", "goal", []string{}, map[string]any{"name": "Поездка", "target": 200000}),
 		event("bg1", "buffer-goal", "goal", []string{}, map[string]any{"name": "Подушка", "target": 20000}),
 		event("settings1", "settings", "settings", []string{}, map[string]any{"bufferTarget": 20000, "bufferGoal": "buffer-goal"}),
@@ -268,7 +272,7 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 	all := append(events, acknowledged, queued)
 	for i := 0; i < 2; i++ {
 		result := call("/sync", token, map[string]any{"events": all})
-		if len(result["events"].([]any)) != 21 {
+		if len(result["events"].([]any)) != 25 {
 			t.Fatal("duplicate or lost events", result)
 		}
 		for _, raw := range result["events"].([]any) {
@@ -294,6 +298,9 @@ func TestRestorePreservesFinancialGraphAndExistingDeviceQueue(t *testing.T) {
 			}
 			if e["id"] == "settings1" && (data["bufferTarget"] != float64(20000) || data["bufferGoal"] != "buffer-goal") {
 				t.Fatal("buffer settings lost after restore")
+			}
+			if e["id"] == "earned1" && (data["source"] != "job" || data["confirmed"] != false || data["ruleVersion"] != "rule1") {
+				t.Fatal("income planning links lost after restore")
 			}
 		}
 	}

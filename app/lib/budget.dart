@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
 
+part 'income_rules.dart';
+
 const maxMoney = 9000000000000;
 const receiptTypes = ['refund', 'reimbursement'];
 const incomingTypes = ['income', ...receiptTypes];
@@ -29,7 +31,9 @@ String dateKey(DateTime date) =>
 String monthKey(DateTime date) => dateKey(date).substring(0, 7);
 DateTime parseDate(String text) {
   final value = DateTime.tryParse(text);
-  if (value == null || dateKey(value) != text) {
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(text) ||
+      value == null ||
+      dateKey(value) != text) {
     throw const FormatException('Дата: ГГГГ-ММ-ДД');
   }
   return value;
@@ -633,14 +637,33 @@ class Budget {
     return (missing + months - 1) ~/ months;
   }
 
-  String expected(int amount, String date, {String? id, bool? closed}) {
-    _amount(amount);
+  String expected(
+    int amount,
+    String date, {
+    String? id,
+    bool? closed,
+    bool? confirmed,
+  }) {
+    final previous = id == null ? <String, dynamic>{} : record(id).data;
+    _amount(amount, signed: previous['source'] != null);
+    if (amount < 0) {
+      throw const FormatException(
+        'Ожидаемая сумма не может быть отрицательной',
+      );
+    }
     parseDate(date);
     return _put('expected', {
-      if (id != null) ...record(id).data,
+      ...previous,
       'amount': amount,
       'date': date,
       'closed': ?closed,
+      'confirmed': ?confirmed,
+      if (previous['source'] != null) 'suppressed': amount == 0,
+      if (previous['source'] != null &&
+          (previous['amount'] != amount ||
+              previous['date'] != date ||
+              (confirmed != null && confirmed != previous['confirmed'])))
+        'manual': true,
     }, id: id);
   }
 
@@ -659,6 +682,7 @@ class Budget {
   String expectedStatus(Revision item, DateTime today) {
     final difference = expectedDifference(item.entity);
     if (item.data['closed'] == true) return 'Закрыто';
+    if (item.data['suppressed'] == true) return 'Исключено из расчёта';
     if (difference < 0) return 'Переплата';
     if (difference == 0) return 'Получено';
     if ((item.data['date'] as String).compareTo(dateKey(today)) < 0) {
@@ -675,6 +699,8 @@ class Budget {
     final dates = expectations.where(
       (e) =>
           e.data['closed'] != true &&
+          e.data['suppressed'] != true &&
+          e.data['confirmed'] != false &&
           expectedDifference(e.entity) > 0 &&
           (e.data['date'] as String).compareTo(dateKey(today)) >= 0,
     );
@@ -998,6 +1024,19 @@ class Budget {
         income = nextIncome(today),
         horizon = income ?? DateTime(today.year, today.month + 1, 1);
     if (income == null) reasons.add('Укажите дату следующего дохода');
+    if (income == null &&
+        expectations.any(
+          (e) =>
+              e.data['confirmed'] == false &&
+              e.data['suppressed'] != true &&
+              e.data['closed'] != true &&
+              expectedDifference(e.entity) > 0 &&
+              (e.data['date'] as String).compareTo(dateKey(today)) >= 0,
+        )) {
+      reasons.add(
+        'Предварительные поступления не задают надёжный горизонт покупки',
+      );
+    }
     if (bufferOverlap) reasons.add('Разделите цель подушки и резервы платежей');
     if (conflicts.isNotEmpty) {
       reasons.add('Разрешите конфликты перед достоверной оценкой');

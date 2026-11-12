@@ -1,0 +1,446 @@
+import 'package:flutter/material.dart';
+import 'budget.dart';
+import 'repository.dart';
+import 'entry_dialog.dart';
+
+class IncomePanel extends StatefulWidget {
+  final Repository repository;
+  const IncomePanel({super.key, required this.repository});
+  @override
+  State<IncomePanel> createState() => _IncomePanelState();
+}
+
+class _IncomePanelState extends State<IncomePanel> {
+  Budget get b => widget.repository.budget;
+  final month = TextEditingController(text: monthKey(DateTime.now()));
+  String? selectedSource, error, status;
+  String target = 'salary';
+  IncomePreview? preview;
+  bool busy = false;
+  Map<String, String> get sources => {
+    for (final e in b.records('incomeSource'))
+      e.entity: e.data['name'] as String,
+  };
+  String get source => sources.containsKey(selectedSource)
+      ? selectedSource!
+      : sources.keys.firstOrNull ?? '';
+  @override
+  void dispose() {
+    month.dispose();
+    super.dispose();
+  }
+
+  Future<void> editSource([Revision? item]) => edit(
+    context,
+    'Источник дохода',
+    [
+      FieldSpec(
+        'income-name',
+        'Работодатель / источник',
+        value: item?.data['name'] as String? ?? '',
+      ),
+    ],
+    (v) => widget.repository.change((b) {
+      b.incomeSource(v['income-name']!, id: item?.entity);
+    }),
+  );
+
+  Future<void> editRule([Revision? item]) {
+    final rule = item == null
+        ? IncomeRule(
+            source: source,
+            target: target,
+            from: dateKey(incomePeriod(target, DateTime.now()).$1),
+            amount: 0,
+          )
+        : IncomeRule.fromJson(item.data);
+    final fields = <FieldSpec>[
+      if (item == null)
+        FieldSpec('rule-source', 'Источник', value: source, choices: sources),
+      if (item == null)
+        FieldSpec(
+          'rule-target',
+          'Вид выплаты',
+          value: target,
+          choices: incomeTargets,
+        ),
+      FieldSpec(
+        'rule-from',
+        'Действует с начала периода, ГГГГ-ММ-ДД',
+        value: rule.from,
+      ),
+      FieldSpec(
+        'rule-amount',
+        'База за полный расчётный период, RUB',
+        value: rule.amount.toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'rule-gross',
+        'Как задана база',
+        value: rule.gross ? 'yes' : 'no',
+        choices: const {'no': 'Сумма на руки', 'yes': 'До удержаний'},
+      ),
+      FieldSpec(
+        'rule-deduction',
+        'Удержания, % (для суммы до удержаний)',
+        value: rule.deduction.toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'rule-payments',
+        'День=доля в %; например 5=40; 20=60',
+        value: rule.payments.entries
+            .map((e) => '${e.key}=${e.value.toStringAsFixedKopecks()}')
+            .join('; '),
+      ),
+      FieldSpec(
+        'rule-offset',
+        'Месяцев после последнего месяца периода (0–12)',
+        value: '${rule.offset}',
+        numeric: true,
+      ),
+      FieldSpec(
+        'rule-shift',
+        'Выплата в нерабочий день',
+        value: rule.shift,
+        choices: const {
+          'none': 'Оставить дату',
+          'previous': 'Перенести на предыдущий рабочий',
+          'next': 'Перенести на следующий рабочий',
+        },
+      ),
+      FieldSpec(
+        'rule-weekdays',
+        'Рабочие дни недели: 1 — пн, 7 — вс',
+        value: rule.weekdays.join(','),
+      ),
+      FieldSpec(
+        'rule-holidays',
+        'Нерабочие даты через запятую, ГГГГ-ММ-ДД',
+        value: rule.holidays.join(','),
+      ),
+      FieldSpec(
+        'rule-workdays',
+        'Дополнительные рабочие даты через запятую',
+        value: rule.workdays.join(','),
+      ),
+      FieldSpec(
+        'rule-rounding',
+        'Округление до копейки',
+        value: rule.rounding,
+        choices: const {
+          'floor': 'Вниз',
+          'nearest': 'До ближайшей, половина вверх',
+          'ceil': 'Вверх',
+        },
+      ),
+      FieldSpec(
+        'rule-confirmed',
+        'Определённость поступления',
+        value: rule.confirmed ? 'yes' : 'no',
+        choices: const {
+          'no': 'Предварительная оценка',
+          'yes': 'Подтверждено для горизонта покупки',
+        },
+      ),
+      for (final type in absenceTypes.keys) ...[
+        FieldSpec(
+          '$type-mode',
+          '${absenceTypes[type]}: влияние',
+          value: rule.effects[type]!.mode,
+          choices: const {
+            'none': 'Не влияет',
+            'proportional': 'Уменьшает пропорционально дням',
+            'manual': 'Ручная поправка за период',
+          },
+        ),
+        FieldSpec(
+          '$type-basis',
+          '${absenceTypes[type]}: база поправки',
+          value: rule.effects[type]!.basis,
+          choices: const {
+            'gross': 'К заданной исходной базе',
+            'net': 'К исходной сумме на руки',
+          },
+        ),
+        FieldSpec(
+          '$type-calendar',
+          '${absenceTypes[type]}: какие дни учитывать',
+          value: rule.effects[type]!.calendar,
+          choices: const {
+            'working': 'Рабочие по заданному календарю',
+            'calendar': 'Календарные',
+          },
+        ),
+        FieldSpec(
+          '$type-rate',
+          '${absenceTypes[type]}: доля уменьшения, %',
+          value: rule.effects[type]!.rate.toStringAsFixedKopecks(),
+          numeric: true,
+        ),
+        FieldSpec(
+          '$type-amount',
+          '${absenceTypes[type]}: ручная поправка, RUB (+/−)',
+          value: rule.effects[type]!.amount.toStringAsFixedKopecks(),
+          numeric: true,
+        ),
+      ],
+    ];
+    return edit(
+      context,
+      'Правила расчёта выплаты',
+      fields,
+      (v) => widget.repository.change((b) {
+        final payments = <int, int>{};
+        for (final entry
+            in v['rule-payments']!
+                .split(';')
+                .where((e) => e.trim().isNotEmpty)) {
+          final pair = entry.trim().split('=');
+          if (pair.length != 2) {
+            throw const FormatException('График: день=процент; день=процент');
+          }
+          final day = int.parse(pair[0].trim());
+          if (payments.containsKey(day)) {
+            throw const FormatException('Дни выплат не должны повторяться');
+          }
+          payments[day] = money(pair[1]);
+        }
+        List<String> dates(String key) => v[key]!
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        b.incomeRule(
+          IncomeRule(
+            source: item == null ? v['rule-source']! : rule.source,
+            target: item == null ? v['rule-target']! : rule.target,
+            from: v['rule-from']!,
+            amount: money(v['rule-amount']!),
+            gross: v['rule-gross'] == 'yes',
+            deduction: money(v['rule-deduction']!),
+            payments: payments,
+            offset: int.parse(v['rule-offset']!),
+            shift: v['rule-shift']!,
+            rounding: v['rule-rounding']!,
+            confirmed: v['rule-confirmed'] == 'yes',
+            weekdays: dates('rule-weekdays').map(int.parse).toList(),
+            holidays: dates('rule-holidays'),
+            workdays: dates('rule-workdays'),
+            effects: {
+              for (final type in absenceTypes.keys)
+                type: IncomeEffect(
+                  mode: v['$type-mode']!,
+                  basis: v['$type-basis']!,
+                  calendar: v['$type-calendar']!,
+                  rate: money(v['$type-rate']!),
+                  amount: money(v['$type-amount']!),
+                ),
+            },
+          ),
+        );
+      }),
+    );
+  }
+
+  Future<void> editAbsence([Revision? item]) => edit(
+    context,
+    'Период отсутствия для расчёта',
+    [
+      if (item == null)
+        FieldSpec(
+          'absence-source',
+          'Источник',
+          value: source,
+          choices: sources,
+        ),
+      FieldSpec(
+        'absence-type',
+        'Причина',
+        value: item?.data['type'] as String? ?? 'vacation',
+        choices: absenceTypes,
+      ),
+      FieldSpec(
+        'absence-start',
+        'Первый день, ГГГГ-ММ-ДД',
+        value: item?.data['start'] as String? ?? dateKey(DateTime.now()),
+      ),
+      FieldSpec(
+        'absence-end',
+        'Последний день включительно',
+        value: item?.data['end'] as String? ?? dateKey(DateTime.now()),
+      ),
+      FieldSpec(
+        'absence-state',
+        'Состояние',
+        value: item?.data['cancelled'] == true ? 'cancelled' : 'active',
+        choices: const {
+          'active': 'Учитывать период',
+          'cancelled': 'Отменить период',
+        },
+      ),
+    ],
+    (v) => widget.repository.change((b) {
+      b.incomeAbsence(
+        item?.data['source'] as String? ?? v['absence-source']!,
+        v['absence-type']!,
+        v['absence-start']!,
+        v['absence-end']!,
+        id: item?.entity,
+        cancelled: v['absence-state'] == 'cancelled',
+      );
+    }),
+  );
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('Расчёт ожидаемых доходов'),
+      const Text(
+        'Календарь и формулы задаются вручную. Правила с новой датой применяются к новым периодам; прежние периоды сохраняются. Отпуска и больничные здесь — входные периоды для расчёта; выплаты по ним настраиваются отдельно.',
+      ),
+      for (final item in b.records('incomeSource'))
+        ListTile(
+          title: Text(item.data['name'] as String),
+          onTap: () => editSource(item),
+        ),
+      OutlinedButton(
+        onPressed: busy ? null : editSource,
+        child: const Text('Добавить источник дохода'),
+      ),
+      if (sources.isNotEmpty) ...[
+        DropdownButtonFormField<String>(
+          key: ValueKey('income-source:$source'),
+          initialValue: source,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Источник для расчёта'),
+          items: [
+            for (final e in sources.entries)
+              DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: busy
+              ? null
+              : (value) => setState(() {
+                  selectedSource = value;
+                  preview = null;
+                }),
+        ),
+        DropdownButtonFormField<String>(
+          key: const Key('income-target'),
+          initialValue: target,
+          isExpanded: true,
+          decoration: const InputDecoration(labelText: 'Вид выплаты'),
+          items: [
+            for (final e in incomeTargets.entries)
+              DropdownMenuItem(value: e.key, child: Text(e.value)),
+          ],
+          onChanged: busy
+              ? null
+              : (value) => setState(() {
+                  target = value!;
+                  preview = null;
+                }),
+        ),
+        for (final item
+            in b
+                .records('incomeRule')
+                .where(
+                  (e) =>
+                      e.data['source'] == source && e.data['target'] == target,
+                ))
+          ListTile(
+            title: Text(
+              'С ${item.data['from']} · ${rub(item.data['amount'] as int)}',
+            ),
+            onTap: () => editRule(item),
+          ),
+        OutlinedButton(
+          onPressed: busy ? null : editRule,
+          child: const Text('Добавить правила дохода'),
+        ),
+        for (final item
+            in b
+                .records('incomeAbsence', includeCancelled: true)
+                .where((e) => e.data['source'] == source))
+          ListTile(
+            title: Text(
+              '${item.data['cancelled'] == true ? 'Отменено · ' : ''}${absenceTypes[item.data['type']]} · ${item.data['start']} — ${item.data['end']}',
+            ),
+            onTap: () => editAbsence(item),
+          ),
+        OutlinedButton(
+          onPressed: busy ? null : editAbsence,
+          child: const Text('Добавить период отсутствия'),
+        ),
+        TextField(
+          key: const Key('income-month'),
+          controller: month,
+          enabled: !busy,
+          decoration: const InputDecoration(
+            labelText: 'Месяц в расчётном периоде, ГГГГ-ММ',
+          ),
+          onChanged: (_) => setState(() => preview = null),
+        ),
+        OutlinedButton(
+          onPressed: busy
+              ? null
+              : () {
+                  setState(() {
+                    error = null;
+                    status = null;
+                    try {
+                      preview = b.incomePreview(
+                        source,
+                        target,
+                        month.text.trim(),
+                      );
+                    } catch (e) {
+                      preview = null;
+                      error = e.toString();
+                    }
+                  });
+                },
+          child: const Text('Предпросмотр доходов'),
+        ),
+      ],
+      if (error != null) Text(error!, key: const Key('income-error')),
+      if (status != null) Text(status!),
+      if (preview case final IncomePreview p) ...[
+        for (final text in p.explanation) Text(text),
+        for (final text in p.problems) Text(text),
+        for (final row in p.payments)
+          Text(
+            'Было ${row['before'] == null ? 'не задано' : '${(row['before'] as Map)['date']} · ${rub((row['before'] as Map)['amount'] as int)}'} → '
+            '${(row['after'] as Map)['suppressed'] == true ? 'исключено из плана' : '${(row['after'] as Map)['date']} · ${rub((row['after'] as Map)['amount'] as int)}'}'
+            '${row['manual'] == true ? ' · ручная правка сохранена, по расчёту ${rub(row['computed'] as int)}' : ''}',
+          ),
+        FilledButton(
+          onPressed: busy || p.problems.isNotEmpty
+              ? null
+              : () async {
+                  setState(() => busy = true);
+                  try {
+                    await widget.repository.change(
+                      (b) => b.applyIncomePreview(p),
+                    );
+                    if (mounted) {
+                      setState(() {
+                        preview = null;
+                        error = null;
+                        status = 'План доходов обновлён';
+                      });
+                    }
+                  } catch (e) {
+                    if (mounted) setState(() => error = e.toString());
+                  } finally {
+                    if (mounted) setState(() => busy = false);
+                  }
+                },
+          child: const Text('Применить расчёт доходов'),
+        ),
+      ],
+    ],
+  );
+}

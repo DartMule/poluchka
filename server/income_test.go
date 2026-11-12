@@ -1,0 +1,69 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+)
+
+func incomeRuleFixture() map[string]any {
+	effect := func() map[string]any {
+		return map[string]any{"mode": "none", "basis": "gross", "calendar": "working", "rate": 10000, "amount": 0}
+	}
+	return map[string]any{"source": "job", "target": "salary", "from": "2026-11-01", "amount": 100000, "gross": true, "deduction": 1300,
+		"offset": 0, "rounding": "nearest", "shift": "none", "confirmed": false, "payments": map[string]any{"5": 4000, "20": 6000},
+		"weekdays": []int{1, 2, 3, 4, 5}, "holidays": []string{}, "workdays": []string{}, "effects": map[string]any{"vacation": effect(), "sick": effect()}}
+}
+func TestIncomePlanningSchema(t *testing.T) {
+	event := func(id, entity, kind string, data map[string]any) Event {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Event{ID: id, Entity: entity, Kind: kind, Parents: []string{}, Data: raw}
+	}
+	source := event("job1", "job", "incomeSource", map[string]any{"name": "Работа"})
+	rule := event("rule1", "rule:job:salary:2026-11-01", "incomeRule", incomeRuleFixture())
+	base, err := mergeEvents(nil, []Event{source, rule})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, value := range map[string]any{
+		"amount": 1.5, "deduction": 10001, "offset": -1, "from": "2026-11-15", "source": "missing", "target": "other",
+		"weekdays": []int{1, 1}, "confirmed": "yes", "payments": map[string]int{"5": 5000},
+		"effects":  map[string]any{"salary": map[string]any{}, "sick": map[string]any{}},
+		"holidays": []string{"2026-02-30"}, "shift": "invalid", "gross": "yes",
+	} {
+		data := incomeRuleFixture()
+		data[key] = value
+		bad := event("bad", "rule:job:salary:2026-11-01", "incomeRule", data)
+		bad.Parents = []string{"rule1"}
+		if _, err := mergeEvents(base, []Event{bad}); err == nil {
+			t.Fatal("invalid income rule accepted", key)
+		}
+	}
+	absence := event("absence1", "absence", "incomeAbsence", map[string]any{"source": "job", "type": "vacation", "start": "2026-11-01", "end": "2026-11-05", "cancelled": false})
+	generated := func(amount int, suppressed bool) map[string]any {
+		return map[string]any{"amount": amount, "date": "2026-11-20", "source": "job", "target": "salary", "period": "2026-11", "day": 20,
+			"rule": rule.Entity, "ruleVersion": "rule1", "confirmed": false, "manual": false, "suppressed": suppressed, "calculation": "Расчёт"}
+	}
+	expected := event("expected1", "earned:job:salary:2026-11:20", "expected", generated(0, true))
+	merged, err := mergeEvents(base, []Event{absence, expected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := mergeEvents(merged, []Event{source, rule, absence, expected}); err != nil || len(again) != 4 {
+		t.Fatal("idempotency", err)
+	}
+	for i, change := range []map[string]any{{"amount": 0, "suppressed": false}, {"source": 42}, {"day": 32}, {"rule": "missing"}, {"period": "2026-13"}, {"target": "annual"}, {"confirmed": "yes"}} {
+		data := generated(1000, false)
+		for k, v := range change {
+			data[k] = v
+		}
+		bad := event(fmt.Sprint("invalid", i), expected.Entity, "expected", data)
+		bad.Parents = []string{"expected1"}
+		if _, err := mergeEvents(merged, []Event{bad}); err == nil {
+			t.Fatal("invalid generated expectation accepted", change)
+		}
+	}
+}

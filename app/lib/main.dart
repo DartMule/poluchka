@@ -9,6 +9,9 @@ import 'budget.dart';
 import 'repository.dart';
 import 'reminders.dart';
 import 'receipt_dialog.dart';
+import 'entry_dialog.dart';
+import 'income_panel.dart';
+export 'entry_dialog.dart';
 import 'package:share_plus/share_plus.dart';
 
 const operationLabels = {
@@ -320,149 +323,6 @@ class _LoginPageState extends State<LoginPage> {
   );
 }
 
-class FieldSpec {
-  final String key, label, value;
-  final Map<String, String>? choices;
-  final bool numeric;
-  final List<String> suggestions;
-  const FieldSpec(
-    this.key,
-    this.label, {
-    this.value = '',
-    this.choices,
-    this.numeric = false,
-    this.suggestions = const [],
-  });
-}
-
-Future<void> edit(
-  BuildContext context,
-  String title,
-  List<FieldSpec> fields,
-  Future<void> Function(Map<String, String>) save,
-) => showDialog<void>(
-  context: context,
-  builder: (_) => EntryDialog(title: title, fields: fields, save: save),
-);
-
-class EntryDialog extends StatefulWidget {
-  final String title;
-  final List<FieldSpec> fields;
-  final Future<void> Function(Map<String, String>) save;
-  const EntryDialog({
-    super.key,
-    required this.title,
-    required this.fields,
-    required this.save,
-  });
-  @override
-  State<EntryDialog> createState() => _EntryDialogState();
-}
-
-class _EntryDialogState extends State<EntryDialog> {
-  late final controllers = {
-    for (final f in widget.fields) f.key: TextEditingController(text: f.value),
-  };
-  bool busy = false;
-  String? error;
-  @override
-  void dispose() {
-    for (final c in controllers.values) {
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: SizedBox(
-      width: 460,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final f in widget.fields)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: f.choices == null
-                    ? TextField(
-                        key: Key(f.key),
-                        controller: controllers[f.key],
-                        enabled: !busy,
-                        keyboardType: f.numeric
-                            ? const TextInputType.numberWithOptions(
-                                decimal: true,
-                                signed: true,
-                              )
-                            : TextInputType.text,
-                        decoration: InputDecoration(labelText: f.label),
-                      )
-                    : DropdownButtonFormField<String>(
-                        key: Key(f.key),
-                        initialValue: f.value.isEmpty ? null : f.value,
-                        isExpanded: true,
-                        decoration: InputDecoration(labelText: f.label),
-                        items: [
-                          for (final e in f.choices!.entries)
-                            DropdownMenuItem(
-                              value: e.key,
-                              child: Text(e.value),
-                            ),
-                        ],
-                        onChanged: busy
-                            ? null
-                            : (value) => controllers[f.key]!.text = value ?? '',
-                      ),
-              ),
-            for (final f in widget.fields.where(
-              (f) => f.suggestions.isNotEmpty,
-            ))
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final suggestion in f.suggestions)
-                    ActionChip(
-                      label: Text(suggestion),
-                      onPressed: busy
-                          ? null
-                          : () => controllers[f.key]!.text = suggestion,
-                    ),
-                ],
-              ),
-            if (error != null) Text(error!, key: const Key('form-error')),
-            if (busy) const LinearProgressIndicator(),
-          ],
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: busy ? null : () => Navigator.pop(context),
-        child: const Text('Отмена'),
-      ),
-      FilledButton(
-        onPressed: busy
-            ? null
-            : () async {
-                setState(() => busy = true);
-                try {
-                  await widget.save({
-                    for (final e in controllers.entries) e.key: e.value.text,
-                  });
-                  if (context.mounted) Navigator.pop(context);
-                } catch (e) {
-                  if (mounted) setState(() => error = e.toString());
-                } finally {
-                  if (mounted) setState(() => busy = false);
-                }
-              },
-        child: const Text('Сохранить'),
-      ),
-    ],
-  );
-}
-
 class BudgetPage extends StatefulWidget {
   final Repository repository;
   final int page;
@@ -698,6 +558,25 @@ class _BudgetPageState extends State<BudgetPage> {
         'Дата, ГГГГ-ММ-ДД',
         value: item?.data['date'] as String? ?? today,
       ),
+      FieldSpec(
+        'income-confirmed',
+        'Определённость поступления',
+        value: item?.data['confirmed'] == false ? 'no' : 'yes',
+        choices: const {
+          'yes': 'Подтверждено для горизонта покупки',
+          'no': 'Предварительная оценка',
+        },
+      ),
+      if (item?.data['manual'] == true)
+        const FieldSpec(
+          'income-reset',
+          'Ручная правка расчётной выплаты',
+          value: 'keep',
+          choices: {
+            'keep': 'Сохранить ручные значения',
+            'reset': 'Вернуть значения из расчёта вместо полей формы',
+          },
+        ),
       if (item != null)
         FieldSpec(
           'state',
@@ -710,11 +589,16 @@ class _BudgetPageState extends State<BudgetPage> {
         ),
     ],
     (v) => repo.change((b) {
+      if (v['income-reset'] == 'reset') {
+        b.resetIncomeOverride(item!.entity);
+        return;
+      }
       b.expected(
         money(v['amount']!),
         v['date']!,
         id: item?.entity,
         closed: item == null ? null : v['state'] == 'closed',
+        confirmed: v['income-confirmed'] == 'yes',
       );
     }),
   );
@@ -1046,13 +930,33 @@ class _BudgetPageState extends State<BudgetPage> {
                     '${item.data['date']} · ${rub(item.data['amount'] as int)}',
                   ),
                   subtitle: Text(
-                    '${b.expectedStatus(item, now)}\n'
+                    '${item.data['confirmed'] == false ? 'Предварительно · ' : ''}${b.expectedStatus(item, now)}${item.data['manual'] == true ? ' · ручная правка' : ''}\n'
                     'Получено ${rub(b.received(item.entity))} · '
                     '${b.expectedDifference(item.entity) < 0 ? 'переплата' : 'недополучено'} '
                     '${rub(b.expectedDifference(item.entity).abs())}'
                     '${b.receivedIncomes(item.entity).map((op) => '\n${op.data['date']} · ${rub(op.data['amount'] as int)} · ${accounts[op.data['account']]}').join()}',
                   ),
                   onTap: () => expected(item),
+                  trailing: item.data['calculation'] == null
+                      ? null
+                      : TextButton(
+                          onPressed: () => showDialog<void>(
+                            context: context,
+                            builder: (_) => AlertDialog(
+                              title: const Text('Основание расчёта'),
+                              content: SingleChildScrollView(
+                                child: Text(item.data['calculation'] as String),
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(context),
+                                  child: const Text('Закрыть'),
+                                ),
+                              ],
+                            ),
+                          ),
+                          child: const Text('Расчёт'),
+                        ),
                 ),
               OutlinedButton(
                 onPressed: expected,
@@ -1108,6 +1012,11 @@ class _BudgetPageState extends State<BudgetPage> {
               OutlinedButton(
                 onPressed: goal,
                 child: const Text('Добавить цель'),
+              ),
+              const Divider(),
+              ExpansionTile(
+                title: const Text('Настроить расчёт доходов'),
+                children: [IncomePanel(repository: repo)],
               ),
             ],
             if (widget.page == 3) PurchasePanel(repository: repo),
@@ -1439,6 +1348,7 @@ class ConflictOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final d = version.data;
+    final rule = version.kind == 'incomeRule' ? IncomeRule.fromJson(d) : null;
     final title = switch (version.kind) {
       'operation' =>
         '${operationLabels[d['type']] ?? 'Операция'} · ${rub(d['amount'] as int)} · ${d['category']}',
@@ -1452,6 +1362,11 @@ class ConflictOption extends StatelessWidget {
       'freshness' => 'Данные проверены ${d['date']}',
       'review' => 'Обзор недели ${d['week']}',
       'settings' => 'Настройки напоминаний и анимации',
+      'incomeSource' => 'Источник дохода «${d['name']}»',
+      'incomeRule' =>
+        'Правила ${incomeTargets[d['target']]} · ${budget.record(d['source'] as String).data['name']}',
+      'incomeAbsence' =>
+        '${absenceTypes[d['type']]} · ${budget.record(d['source'] as String).data['name']}',
       _ => 'Запись бюджета',
     };
     final details = <String>[
@@ -1463,6 +1378,29 @@ class ConflictOption extends StatelessWidget {
       if (d['note'] is String && (d['note'] as String).isNotEmpty)
         d['note'] as String,
       if (d['deadline'] != null) 'Срок ${d['deadline']}',
+      if (version.kind == 'incomeAbsence')
+        '${d['start']} — ${d['end']}; ${d['cancelled'] == true ? 'период отменён' : 'учитывается'}',
+      if (version.kind == 'expected') ...[
+        d['confirmed'] == false
+            ? 'Предварительная оценка'
+            : 'Подтверждено для горизонта покупки',
+        if (d['closed'] == true) 'Ожидание закрыто',
+        if (d['suppressed'] == true) 'Исключено из расчёта',
+        if (d['manual'] == true) 'Ручная правка',
+        if (d['calculation'] is String) d['calculation'] as String,
+      ],
+      if (rule != null) ...[
+        'Правила с ${rule.from}; база ${rub(rule.amount)} ${rule.gross ? 'до удержаний' : 'на руки'}',
+        'Удержания ${rule.deduction.toStringAsFixedKopecks()}%; округление ${incomeRoundings[rule.rounding]}',
+        'Дни и доли выплат: ${rule.payments.entries.map((e) => '${e.key} — ${e.value.toStringAsFixedKopecks()}%').join('; ')}',
+        'Выплата через ${rule.offset} мес. после последнего месяца периода; перенос: ${const {'none': 'без переноса', 'previous': 'назад на рабочий день', 'next': 'вперёд на рабочий день'}[rule.shift]}',
+        'Рабочая неделя (1 — пн): ${rule.weekdays.join(',')}; нерабочие даты: ${rule.holidays.join(',')}; рабочие исключения: ${rule.workdays.join(',')}',
+        rule.confirmed
+            ? 'Поступление подтверждено'
+            : 'Поступление предварительное',
+        for (final effect in rule.effects.entries)
+          '${absenceTypes[effect.key]}: ${incomeModes[effect.value.mode]}, ${effect.value.basis == 'gross' ? 'к исходной базе' : 'на руки'}, ${effect.value.calendar == 'working' ? 'рабочие' : 'календарные'} дни; доля ${effect.value.rate.toStringAsFixedKopecks()}%; ручная поправка ${rub(effect.value.amount)}',
+      ],
       if (d['limits'] is Map)
         for (final e in (d['limits'] as Map).entries)
           '${e.key}: ${rub(e.value as int)}',

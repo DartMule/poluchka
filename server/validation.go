@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 )
@@ -12,7 +13,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	if (e.Entity == "settings") != (e.Kind == "settings") {
 		return errors.New("reserved settings ID")
 	}
-	for prefix, kind := range map[string]string{"plan:": "plan", "review:": "review", "paid:": "operation", "payment:": "payment"} {
+	for prefix, kind := range map[string]string{"plan:": "plan", "review:": "review", "paid:": "operation", "payment:": "payment", "rule:": "incomeRule", "earned:": "expected"} {
 		if strings.HasPrefix(e.Entity, prefix) && e.Kind != kind {
 			return errors.New("reserved entity ID")
 		}
@@ -25,6 +26,10 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 		return errors.New("event data must be an object")
 	}
 	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
+	allowed["incomeSource"] = "name"
+	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects"
+	allowed["incomeAbsence"] = "source type start end cancelled"
+	allowed["expected"] += " confirmed suppressed manual source target period day rule ruleVersion calculation"
 	for key := range data {
 		if !strings.Contains(" "+allowed[e.Kind]+" ", " "+key+" ") {
 			return errors.New("unknown event field")
@@ -186,7 +191,41 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	case "contribution":
 		valid = reference("goal", "goal") && amount("amount", true) && date("date")
 	case "expected":
-		valid = amount("amount", true) && date("date") && optionalBool("closed")
+		valid = amount("amount", data["suppressed"] != true) && nonnegative("amount") && date("date") && optionalBool("closed") && optionalBool("confirmed") && optionalBool("manual") && optionalBool("suppressed")
+		_, generated := data["source"]
+		if generated {
+			valid = valid && reference("source", "incomeSource") && reference("rule", "incomeRule") && text("ruleVersion", true) && text("calculation", true)
+			period, ok := data["period"].(string)
+			start, err := time.Parse("2006-01", period)
+			target, _ := data["target"].(string)
+			day, dayOK := incomeInteger(data["day"], 1, 31)
+			valid = valid && ok && err == nil && start.Format("2006-01") == period && incomePeriodStart(target, start) && dayOK &&
+				e.Entity == "earned:"+data["source"].(string)+":"+target+":"+period+":"+fmt.Sprint(day)
+			if valid {
+				var rule struct {
+					Source string `json:"source"`
+					Target string `json:"target"`
+				}
+				valid = json.Unmarshal(entities[data["rule"].(string)].Data, &rule) == nil && rule.Source == data["source"] && rule.Target == target
+			}
+		} else {
+			valid = valid && !strings.HasPrefix(e.Entity, "earned:")
+			for _, key := range []string{"target", "period", "day", "rule", "ruleVersion", "calculation", "manual", "suppressed"} {
+				if _, ok := data[key]; ok {
+					valid = false
+				}
+			}
+		}
+	case "incomeSource":
+		valid = text("name", true)
+	case "incomeRule":
+		valid = reference("source", "incomeSource") && validateIncomeRule(data) &&
+			e.Entity == "rule:"+data["source"].(string)+":"+data["target"].(string)+":"+data["from"].(string)
+	case "incomeAbsence":
+		valid = reference("source", "incomeSource") && (data["type"] == "vacation" || data["type"] == "sick") && date("start") && date("end") && optionalBool("cancelled")
+		if valid {
+			valid = data["start"].(string) <= data["end"].(string)
+		}
 	case "freshness":
 		_, signatureOK := data["signature"].(string)
 		valid = date("date") && signatureOK
