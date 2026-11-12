@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+data/
+poluchka-server
+server
+*_test.go

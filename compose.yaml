@@ -1,0 +1,27 @@
+services:
+  server:
+    build: ./server
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8080}:8080"
+    environment:
+      LISTEN_ADDR: ":8080"
+      STATE_FILE: /data/state/state.json
+      BACKUP_DIR: /data/backups
+      BACKUP_INTERVAL: "${BACKUP_INTERVAL:-24h}"
+      SMTP_ADDR: "${SMTP_ADDR:?Укажите SMTP_ADDR в .env}"
+      SMTP_FROM: "${SMTP_FROM:?Укажите SMTP_FROM в .env}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+    volumes:
+      - server-data:/data/state
+      - server-backups:/data/backups
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  server-data:
+  server-backups:

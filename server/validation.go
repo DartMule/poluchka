@@ -1,0 +1,156 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+)
+
+func validateEvent(e Event, kinds map[string]string) error {
+	if (e.Entity == "settings") != (e.Kind == "settings") {
+		return errors.New("reserved settings ID")
+	}
+	for prefix, kind := range map[string]string{"plan:": "plan", "review:": "review", "paid:": "operation", "payment:": "payment"} {
+		if strings.HasPrefix(e.Entity, prefix) && e.Kind != kind {
+			return errors.New("reserved entity ID")
+		}
+	}
+
+	var data map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(e.Data))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil || data == nil {
+		return errors.New("event data must be an object")
+	}
+	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment", "plan": "month total limits", "payment": "name amount date monthly template key", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute"}
+	for key := range data {
+		if !strings.Contains(" "+allowed[e.Kind]+" ", " "+key+" ") {
+			return errors.New("unknown event field")
+		}
+	}
+
+	text := func(key string, required bool) bool {
+		v, ok := data[key].(string)
+		return ok && len(v) <= 4000 && (!required || strings.TrimSpace(v) != "")
+	}
+	amount := func(key string, positive bool) bool {
+		n, ok := data[key].(json.Number)
+		if !ok {
+			return false
+		}
+		v, err := n.Int64()
+		return err == nil && v >= -9000000000000 && v <= 9000000000000 && (!positive || v > 0)
+	}
+	nonnegative := func(key string) bool {
+		if !amount(key, false) {
+			return false
+		}
+		v, _ := data[key].(json.Number).Int64()
+		return v >= 0
+	}
+	date := func(key string) bool {
+		v, ok := data[key].(string)
+		if !ok {
+			return false
+		}
+		parsed, err := time.Parse("2006-01-02", v)
+		return err == nil && parsed.Format("2006-01-02") == v
+	}
+	reference := func(key, kind string) bool { id, ok := data[key].(string); return ok && kinds[id] == kind }
+	optionalBool := func(key string) bool {
+		v, ok := data[key]
+		if !ok {
+			return true
+		}
+		_, ok = v.(bool)
+		return ok
+	}
+	valid := false
+	switch e.Kind {
+	case "account":
+		valid = text("name", true) && amount("opening", false) && optionalBool("cash")
+	case "operation":
+		kind, _ := data["type"].(string)
+		valid = reference("account", "account") && date("date") && amount("amount", kind != "adjustment") && text("category", false) && text("note", false)
+		switch kind {
+		case "expense":
+			valid = valid && text("category", true)
+		case "income", "adjustment":
+		case "transfer":
+			valid = valid && reference("to", "account") && data["to"] != data["account"]
+		default:
+			valid = false
+		}
+		if _, ok := data["to"]; ok && kind != "transfer" {
+			valid = false
+		}
+		if _, ok := data["payment"]; ok {
+			valid = valid && text("payment", true)
+		}
+	case "plan":
+		month, ok := data["month"].(string)
+		parsed, err := time.Parse("2006-01", month)
+		valid = ok && err == nil && parsed.Format("2006-01") == month && e.Entity == "plan:"+month && nonnegative("total")
+		limits, ok := data["limits"].(map[string]any)
+		valid = valid && ok
+		var sum int64
+		for category, value := range limits {
+			n, ok := value.(json.Number)
+			if !ok {
+				return errors.New("invalid limit")
+			}
+			v, err := n.Int64()
+			if err != nil || v < 0 || v > 9000000000000 || strings.TrimSpace(category) == "" || len(category) > 4000 {
+				return errors.New("invalid limit")
+			}
+			sum += v
+			if sum > 9000000000000 {
+				return errors.New("limits exceed budget")
+			}
+		}
+		if valid {
+			total, _ := data["total"].(json.Number).Int64()
+			valid = sum <= total
+		}
+	case "payment":
+		valid = text("name", true) && amount("amount", true) && date("date") && optionalBool("monthly")
+		if _, ok := data["template"]; ok {
+			valid = valid && reference("template", "payment") && text("key", true)
+		}
+	case "goal":
+		valid = text("name", true) && amount("target", true)
+		if _, ok := data["deadline"]; ok {
+			valid = valid && date("deadline")
+		}
+	case "contribution":
+		valid = reference("goal", "goal") && amount("amount", true) && date("date")
+	case "expected":
+		valid = amount("amount", true) && date("date")
+	case "freshness":
+		_, signatureOK := data["signature"].(string)
+		valid = date("date") && signatureOK
+	case "review":
+		valid = date("week") && date("completed")
+	case "settings":
+		valid = true
+		for _, key := range []string{"animations", "evening", "weekly", "payments"} {
+			valid = valid && optionalBool(key)
+		}
+		for key, upper := range map[string]int64{"hour": 23, "minute": 59} {
+			if value, ok := data[key]; ok {
+				n, ok := value.(json.Number)
+				if !ok {
+					return errors.New("invalid notification time")
+				}
+				v, err := n.Int64()
+				valid = valid && err == nil && v >= 0 && v <= upper
+			}
+		}
+	}
+	if !valid {
+		return errors.New("invalid " + e.Kind + " data")
+	}
+	return nil
+}

@@ -1,0 +1,633 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:crypto/crypto.dart';
+
+const maxMoney = 9000000000000;
+int money(String value) {
+  if (value.length > 32) throw const FormatException('Слишком большая сумма');
+  final text = value.trim().replaceAll(',', '.');
+  if (!RegExp(r'^-?\d+(\.\d{1,2})?$').hasMatch(text)) {
+    throw const FormatException('Укажите рубли и не более двух знаков копеек');
+  }
+  final parts = text.replaceFirst('-', '').split('.');
+  final parsed =
+      BigInt.parse(parts[0]) * BigInt.from(100) +
+      BigInt.parse(parts.length == 1 ? '0' : parts[1].padRight(2, '0'));
+  if (parsed > BigInt.from(maxMoney)) {
+    throw const FormatException('Слишком большая сумма');
+  }
+  final amount = parsed.toInt();
+  return text.startsWith('-') ? -amount : amount;
+}
+
+String rub(int value) =>
+    '${value < 0 ? '-' : ''}${value.abs() ~/ 100},${(value.abs() % 100).toString().padLeft(2, '0')} ₽';
+String dateKey(DateTime date) =>
+    '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+String monthKey(DateTime date) => dateKey(date).substring(0, 7);
+DateTime parseDate(String text) {
+  final value = DateTime.tryParse(text);
+  if (value == null || dateKey(value) != text) {
+    throw const FormatException('Дата: ГГГГ-ММ-ДД');
+  }
+  return value;
+}
+
+String newId() {
+  final random = Random.secure();
+  return List.generate(
+    24,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
+}
+
+class Revision {
+  final String id, entity, kind;
+  final List<String> parents;
+  final Map<String, dynamic> data;
+  Revision(this.id, this.entity, this.kind, this.parents, this.data);
+  factory Revision.fromJson(Map<String, dynamic> json) => Revision(
+    json['id'] as String,
+    json['entity'] as String,
+    json['kind'] as String,
+    List<String>.from(json['parents'] as List),
+    Map<String, dynamic>.from(json['data'] as Map),
+  );
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'entity': entity,
+    'kind': kind,
+    'parents': parents,
+    'data': data,
+  };
+}
+
+class Purchase {
+  final int? available;
+  final String? horizon;
+  final List<String> reasons;
+  final bool allowed, fresh;
+  Purchase(
+    this.available,
+    this.horizon,
+    this.reasons,
+    this.allowed,
+    this.fresh,
+  );
+}
+
+class Budget {
+  final List<Revision> events;
+  Budget([List<Revision>? events]) : events = events ?? [];
+  Budget copy() => Budget.fromJson(jsonDecode(jsonEncode(toJson())) as List);
+  factory Budget.fromJson(List<dynamic> data) => Budget(
+    data
+        .map((e) => Revision.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+  );
+  List<Map<String, dynamic>> toJson() => events.map((e) => e.toJson()).toList();
+  Map<String, List<Revision>> get heads {
+    final superseded = events.expand((e) => e.parents).toSet(),
+        result = <String, List<Revision>>{};
+    for (final e in events) {
+      if (!superseded.contains(e.id)) (result[e.entity] ??= []).add(e);
+    }
+    for (final versions in result.values) {
+      versions.sort((a, b) => a.id.compareTo(b.id));
+    }
+    return result;
+  }
+
+  List<Revision> get conflicts =>
+      heads.values.where((v) => v.length > 1).expand((v) => v).toList();
+  List<Revision> records(String kind) =>
+      heads.values.map((v) => v.first).where((e) => e.kind == kind).toList();
+  Revision record(String id) =>
+      heads[id]?.first ?? (throw const FormatException('Запись не найдена'));
+  void merge(List<Revision> incoming) {
+    final known = {for (final e in events) e.id: e};
+    for (final e in incoming) {
+      if (known.containsKey(e.id)) {
+        if (_canonical(known[e.id]!.toJson()) != _canonical(e.toJson())) {
+          throw const FormatException('Повторный идентификатор версии');
+        }
+        continue;
+      }
+      if (e.parents.any(
+        (p) => known[p]?.entity != e.entity || known[p]?.kind != e.kind,
+      )) {
+        throw const FormatException('Неполная история версий');
+      }
+      events.add(e);
+      known[e.id] = e;
+    }
+  }
+
+  String _put(String kind, Map<String, dynamic> data, {String? id}) {
+    for (final field in data.entries) {
+      if (field.key != 'signature' &&
+          field.value is String &&
+          utf8.encode(field.value as String).length > 4000) {
+        throw const FormatException('Сократите название или заметку');
+      }
+    }
+    if (data['limits'] is Map &&
+        (data['limits'] as Map).keys.any(
+          (key) => utf8.encode(key as String).length > 4000,
+        )) {
+      throw const FormatException('Сократите название категории');
+    }
+    id ??= newId();
+    final previous = heads[id] ?? [];
+    if (previous.isNotEmpty && previous.first.kind != kind) {
+      throw const FormatException('Нельзя менять тип записи');
+    }
+    if (previous.length > 1) {
+      throw const FormatException('Сначала выберите версию конфликта');
+    }
+    events.add(
+      Revision(
+        newId(),
+        id,
+        kind,
+        previous.map((e) => e.id).toList(),
+        Map.from(data),
+      ),
+    );
+    return id;
+  }
+
+  void resolve(String entity, String version) {
+    final versions = heads[entity] ?? [],
+        selected = versions.firstWhere((e) => e.id == version);
+    events.add(
+      Revision(
+        newId(),
+        entity,
+        selected.kind,
+        versions.map((e) => e.id).toList(),
+        Map.from(selected.data),
+      ),
+    );
+  }
+
+  void _amount(int value, {bool signed = false}) {
+    if (value.abs() > maxMoney || (!signed && value <= 0)) {
+      throw const FormatException('Укажите положительную сумму');
+    }
+  }
+
+  String account(String name, int opening, {bool cash = false}) {
+    if (name.trim().isEmpty) {
+      throw const FormatException('Укажите название счёта');
+    }
+    _amount(opening, signed: true);
+    return _put('account', {
+      'name': name.trim(),
+      'opening': opening,
+      'cash': cash,
+    });
+  }
+
+  String operation(
+    String type,
+    String account,
+    int amount,
+    String date, {
+    String category = '',
+    String note = '',
+    String? to,
+    String? id,
+    String? payment,
+  }) {
+    parseDate(date);
+    _amount(amount, signed: type == 'adjustment');
+    if (record(account).kind != 'account') {
+      throw const FormatException('Выберите счёт');
+    }
+    if (!['expense', 'income', 'transfer', 'adjustment'].contains(type)) {
+      throw const FormatException('Неизвестный тип');
+    }
+    if (type == 'expense' && category.trim().isEmpty) {
+      throw const FormatException('Выберите категорию');
+    }
+    if (type == 'transfer' &&
+        (to == account || to == null || record(to).kind != 'account')) {
+      throw const FormatException('Выберите другой счёт получения');
+    }
+    return _put('operation', {
+      'type': type,
+      'account': account,
+      'amount': amount,
+      'date': date,
+      'category': category.trim(),
+      'note': note,
+      'to': ?to,
+      'payment': ?payment,
+    }, id: id);
+  }
+
+  void editOperation(
+    String id, {
+    int? amount,
+    String? category,
+    String? date,
+    String? account,
+    String? note,
+  }) {
+    final d = record(id).data;
+    operation(
+      d['type'] as String,
+      account ?? d['account'] as String,
+      amount ?? d['amount'] as int,
+      date ?? d['date'] as String,
+      category: category ?? d['category'] as String,
+      note: note ?? d['note'] as String,
+      to: d['to'] as String?,
+      id: id,
+      payment: d['payment'] as String?,
+    );
+  }
+
+  int balance(String account) {
+    var value = record(account).data['opening'] as int;
+    for (final op in records('operation')) {
+      final d = op.data, amount = d['amount'] as int;
+      if (d['account'] == account) {
+        value += ['expense', 'transfer'].contains(d['type']) ? -amount : amount;
+      }
+      if (d['type'] == 'transfer' && d['to'] == account) value += amount;
+    }
+    return value;
+  }
+
+  int get total =>
+      records('account').fold(0, (sum, a) => sum + balance(a.entity));
+  int expenses(String month, [String? category]) =>
+      _sumExpenses(month, category, false);
+  int planExpenses(String month, [String? category]) =>
+      _sumExpenses(month, category, true);
+  int _sumExpenses(String month, String? category, bool everyday) =>
+      records('operation').fold(0, (sum, op) {
+        final d = op.data;
+        if (everyday && d['payment'] != null) return sum;
+        if (!(d['date'] as String).startsWith(month)) return sum;
+        final unresolved =
+            d['type'] == 'adjustment' && (d['amount'] as int) < 0;
+        if (category != null &&
+            (unresolved ? 'Неразобранное' : d['category']) != category) {
+          return sum;
+        }
+        return sum +
+            (d['type'] == 'expense'
+                ? d['amount'] as int
+                : unresolved
+                ? -(d['amount'] as int)
+                : 0);
+      });
+  int income(String month) => records('operation')
+      .where(
+        (o) =>
+            o.data['type'] == 'income' &&
+            (o.data['date'] as String).startsWith(month),
+      )
+      .fold(0, (s, o) => s + (o.data['amount'] as int));
+  String reconcile(
+    String account,
+    int actual,
+    String date, {
+    String note = '',
+  }) => operation(
+    'adjustment',
+    account,
+    actual - balance(account),
+    date,
+    note: note,
+  );
+  void clarify(String adjustment, String category, {String? note}) {
+    final d = record(adjustment).data;
+    if (d['type'] != 'adjustment' || (d['amount'] as int) >= 0) {
+      throw const FormatException('Выберите отрицательную корректировку');
+    }
+    operation(
+      'expense',
+      d['account'] as String,
+      -(d['amount'] as int),
+      d['date'] as String,
+      category: category,
+      note: '${d['note']}\nУточнение сверки. ${note ?? ''}',
+      id: adjustment,
+    );
+  }
+
+  void plan(String month, int total, Map<String, int> limits) {
+    if (!RegExp(r'^\d{4}-\d{2}$').hasMatch(month)) {
+      throw const FormatException('Месяц: ГГГГ-ММ');
+    }
+    parseDate('$month-01');
+    _amount(total, signed: true);
+    if (total < 0 ||
+        limits.keys.any((k) => k.trim().isEmpty) ||
+        limits.values.any((v) => v < 0 || v > maxMoney) ||
+        limits.values.fold(0, (a, b) => a + b) > total) {
+      throw const FormatException('Лимиты должны входить в общий бюджет');
+    }
+    _put('plan', {
+      'month': month,
+      'total': total,
+      'limits': limits,
+    }, id: 'plan:$month');
+  }
+
+  Revision? monthPlan(String month) => heads['plan:$month']?.first;
+  Map<String, int> limits(String month) =>
+      Map<String, int>.from(monthPlan(month)?.data['limits'] as Map? ?? {});
+  int remaining(String month, [String? category]) {
+    final p = monthPlan(month);
+    if (p == null) throw const FormatException('Задайте месячный план');
+    return category == null
+        ? (p.data['total'] as int) - planExpenses(month)
+        : (limits(month)[category] ?? p.data['total'] as int) -
+              planExpenses(month, category);
+  }
+
+  void reallocate(String month, String from, String to, int amount) {
+    _amount(amount);
+    final values = limits(month);
+    if (from == to ||
+        !values.containsKey(from) ||
+        !values.containsKey(to) ||
+        remaining(month, from) < amount) {
+      throw const FormatException('Недостаточно свободного лимита');
+    }
+    values[from] = values[from]! - amount;
+    values[to] = values[to]! + amount;
+    plan(month, monthPlan(month)!.data['total'] as int, values);
+  }
+
+  String goal(String name, int target, {String? deadline}) {
+    _amount(target);
+    if (name.trim().isEmpty) {
+      throw const FormatException('Укажите название цели');
+    }
+    if (deadline != null && deadline.isNotEmpty) parseDate(deadline);
+    return _put('goal', {
+      'name': name,
+      'target': target,
+      if (deadline != null && deadline.isNotEmpty) 'deadline': deadline,
+    });
+  }
+
+  void contribute(String goal, int amount, String date) {
+    _amount(amount);
+    parseDate(date);
+    if (record(goal).kind != 'goal') {
+      throw const FormatException('Цель не найдена');
+    }
+    _put('contribution', {'goal': goal, 'amount': amount, 'date': date});
+  }
+
+  int saved(String goal) => records('contribution')
+      .where((e) => e.data['goal'] == goal)
+      .fold(0, (s, e) => s + (e.data['amount'] as int));
+  int recommended(String goal, DateTime now) {
+    final d = record(goal).data,
+        missing = max(0, (d['target'] as int) - saved(goal));
+    if (d['deadline'] == null) return 0;
+    final end = parseDate(d['deadline'] as String),
+        months = max(1, (end.year - now.year) * 12 + end.month - now.month + 1);
+    return (missing + months - 1) ~/ months;
+  }
+
+  String expected(int amount, String date, {String? id}) {
+    _amount(amount);
+    parseDate(date);
+    return _put('expected', {'amount': amount, 'date': date}, id: id);
+  }
+
+  List<Revision> get expectations => records('expected')
+    ..sort(
+      (a, b) => (a.data['date'] as String).compareTo(b.data['date'] as String),
+    );
+  DateTime? nextIncome(DateTime today) {
+    final dates = expectations.where(
+      (e) => (e.data['date'] as String).compareTo(dateKey(today)) >= 0,
+    );
+    return dates.isEmpty ? null : parseDate(dates.first.data['date'] as String);
+  }
+
+  String payment(String name, int amount, String date, {bool monthly = true}) {
+    _amount(amount);
+    parseDate(date);
+    if (name.trim().isEmpty) {
+      throw const FormatException('Укажите название платежа');
+    }
+    return _put('payment', {
+      'name': name,
+      'amount': amount,
+      'date': date,
+      'monthly': monthly,
+    });
+  }
+
+  List<Map<String, dynamic>> duePayments(DateTime through) {
+    final result = <Map<String, dynamic>>[];
+    for (final p in records(
+      'payment',
+    ).where((p) => p.data['template'] == null)) {
+      final start = parseDate(p.data['date'] as String);
+      var found = false;
+      for (var i = 0; i < 1200; i++) {
+        final month = DateTime(start.year, start.month + i, 1),
+            day = min(start.day, DateTime(month.year, month.month + 1, 0).day);
+        final date = DateTime(month.year, month.month, day),
+            key = '${p.entity}:${dateKey(date)}';
+        final override = heads['payment:$key']?.first.data;
+        final item = <String, dynamic>{
+          ...p.data,
+          'date': dateKey(date),
+          ...?override,
+          'key': key,
+          'template': p.entity,
+        };
+        if (heads['paid:$key'] == null &&
+            (!parseDate(item['date'] as String).isAfter(through) || !found)) {
+          result.add(item);
+          found = true;
+        }
+        if (!date.isBefore(through) || p.data['monthly'] != true) break;
+      }
+    }
+    return result
+      ..sort((a, b) => (a['date'] as String).compareTo(b['date'] as String));
+  }
+
+  void changePayment(Map<String, dynamic> item, int amount, String date) {
+    _amount(amount);
+    parseDate(date);
+    _put('payment', {
+      ...item,
+      'amount': amount,
+      'date': date,
+    }, id: 'payment:${item['key']}');
+  }
+
+  void pay(Map<String, dynamic> item, String account, int actual, String date) {
+    final id = 'paid:${item['key']}';
+    if (heads.containsKey(id)) return;
+    operation(
+      'expense',
+      account,
+      actual,
+      date,
+      category: 'Обязательные платежи',
+      note: item['name'] as String,
+      id: id,
+      payment: item['key'] as String,
+    );
+  }
+
+  int reserved(DateTime now) {
+    final through = nextIncome(now) ?? DateTime(now.year, now.month + 1, 0);
+    return records(
+          'contribution',
+        ).fold<int>(0, (s, e) => s + (e.data['amount'] as int)) +
+        duePayments(through).fold<int>(0, (s, e) => s + (e['amount'] as int));
+  }
+
+  String get operationSignature => sha256
+      .convert(
+        utf8.encode(
+          (records('operation').map((e) => e.id).toList()..sort()).join(','),
+        ),
+      )
+      .toString();
+  void confirmFresh(DateTime now) => _put('freshness', {
+    'date': dateKey(now),
+    'signature': operationSignature,
+  });
+  String? get freshDate {
+    final signature = operationSignature;
+    final dates =
+        records('freshness')
+            .where((e) => e.data['signature'] == signature)
+            .map((e) => e.data['date'] as String)
+            .toList()
+          ..sort();
+    return dates.isEmpty ? null : dates.last;
+  }
+
+  void completeReview(DateTime now) {
+    final start = DateTime(
+          now.year,
+          now.month,
+          now.day,
+        ).subtract(Duration(days: now.weekday - 1)),
+        id = 'review:${dateKey(start)}';
+    if (!heads.containsKey(id)) {
+      _put('review', {
+        'week': dateKey(start),
+        'completed': dateKey(now),
+      }, id: id);
+    }
+  }
+
+  void settings(Map<String, dynamic> values) =>
+      _put('settings', {...preferences, ...values}, id: 'settings');
+  Map<String, dynamic> get preferences => heads['settings']?.first.data ?? {};
+  Purchase purchase(int amount, String category, DateTime today) {
+    _amount(amount);
+    category = category.trim();
+    if (category.isEmpty) {
+      throw const FormatException('Укажите категорию покупки');
+    }
+    final reasons = <String>[],
+        income = nextIncome(today),
+        horizon = income ?? DateTime(today.year, today.month + 1, 1);
+    if (income == null) reasons.add('Укажите дату следующего дохода');
+    if (conflicts.isNotEmpty) {
+      reasons.add('Разрешите конфликты перед достоверной оценкой');
+    }
+    final current = monthKey(today);
+    if (monthPlan(current) == null) reasons.add('Нет плана на $current');
+    var month = DateTime(today.year, today.month, 1);
+    while (month.isBefore(horizon)) {
+      if (monthKey(month) != current && monthPlan(monthKey(month)) == null) {
+        reasons.add('Нет плана на ${monthKey(month)}');
+      }
+      month = DateTime(month.year, month.month + 1, 1);
+    }
+    final fresh = freshDate == dateKey(today);
+    if (reasons.isNotEmpty) {
+      return Purchase(null, dateKey(horizon), reasons, false, fresh);
+    }
+    final free = total - reserved(today),
+        general = remaining(current),
+        categoryLeft = limits(current).containsKey(category)
+            ? remaining(current, category)
+            : general;
+    int provision(int cost) {
+      var sum = 0, start = DateTime(today.year, today.month, today.day);
+      while (start.isBefore(horizon)) {
+        final end = DateTime(start.year, start.month + 1, 1),
+            segmentEnd = horizon.isBefore(end) ? horizon : end;
+        final days = DateTime.utc(
+          segmentEnd.year,
+          segmentEnd.month,
+          segmentEnd.day,
+        ).difference(DateTime.utc(start.year, start.month, start.day)).inDays;
+        final remainingDays = DateTime.utc(
+          end.year,
+          end.month,
+          end.day,
+        ).difference(DateTime.utc(start.year, start.month, start.day)).inDays;
+        final left = max(
+          0,
+          remaining(monthKey(start)) - (monthKey(start) == current ? cost : 0),
+        );
+        sum += (left * days + remainingDays - 1) ~/ remainingDays;
+        start = end;
+      }
+      return sum;
+    }
+
+    var low = 0, high = max(0, min(free, min(general, categoryLeft)));
+    if (free < provision(0)) high = 0;
+    while (low < high) {
+      final mid = (low + high + 1) ~/ 2;
+      if (free - mid >= provision(mid)) {
+        low = mid;
+      } else {
+        high = mid - 1;
+      }
+    }
+    if (amount > free) reasons.add('Не хватает денег после резервов');
+    if (amount > general) reasons.add('Превышается общий месячный бюджет');
+    if (amount > categoryLeft) reasons.add('Не хватает лимита категории');
+    if (free - amount < provision(amount)) {
+      reasons.add('Не хватает на повседневные расходы до дохода');
+    }
+    return Purchase(low, dateKey(horizon), reasons, reasons.isEmpty, fresh);
+  }
+
+  Map<String, dynamic> export(String budget, String? syncedAt) => {
+    'format': 'poluchka',
+    'version': 1,
+    'currency': 'RUB',
+    'moneyUnit': 'kopeck',
+    'budget': budget,
+    'exportedAt': DateTime.now().toUtc().toIso8601String(),
+    'lastSyncedAt': syncedAt,
+    'events': toJson(),
+    'conflicts': conflicts.map((e) => e.id).toList(),
+  };
+}
+
+String _canonical(dynamic value) {
+  if (value is Map) {
+    final keys = value.keys.map((e) => e.toString()).toList()..sort();
+    return '{${keys.map((k) => '${jsonEncode(k)}:${_canonical(value[k])}').join(',')}}';
+  }
+  if (value is List) return '[${value.map(_canonical).join(',')}]';
+  return jsonEncode(value);
+}

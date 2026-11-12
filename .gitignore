@@ -1,0 +1,7 @@
+node_modules/
+.private/
+.playwright-cli/
+output/
+.DS_Store
+.fvm/
+.env
