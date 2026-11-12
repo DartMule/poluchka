@@ -258,6 +258,9 @@ extension IncomePlanning on Budget {
         parseDate(end).isBefore(parseDate(start))) {
       throw const FormatException('Проверьте источник, тип и даты отсутствия');
     }
+    benefit ??= id == null || record(id).data['benefit'] == null
+        ? null
+        : AbsenceBenefit.fromJson(record(id).data['benefit'] as Map);
     benefit?.validate(start, end);
     final next = copy();
     final result = next._put('incomeAbsence', {
@@ -340,6 +343,21 @@ extension IncomePlanning on Budget {
               !parseDate(e.data['end'] as String).isBefore(start),
         )
         .toList();
+    for (final item in absence.where((e) => e.data['benefit'] != null)) {
+      final d = item.data,
+          benefit = AbsenceBenefit.fromJson(item.data['benefit'] as Map);
+      explanation.add(
+        '${absenceTypes[d['type']]} ${d['start']} — ${d['end']}: отдельная компенсация ${rub(benefit.total(d['start'] as String, d['end'] as String))}; '
+        '${benefit.parts.isEmpty ? benefit.date : benefit.parts.map((p) => p['date']).join(', ')}; '
+        '${benefit.confirmed && !benefit.provisional ? 'подтверждена' : 'предварительная оценка сроков и суммы'}',
+      );
+    }
+    final provisional = absence.any(
+      (e) => (e.data['benefit'] as Map?)?['provisional'] == true,
+    );
+    if (provisional) {
+      explanation.add('Окончание отсутствия предварительное: зарплата и премии требуют уточнения');
+    }
     final used = <String>{},
         absent = <String, Set<String>>{'vacation': {}, 'sick': {}};
     for (final item in absence) {
@@ -497,7 +515,7 @@ extension IncomePlanning on Budget {
               'day': slot.key,
               'rule': version.entity,
               'ruleVersion': version.id,
-              'confirmed': rule.confirmed,
+              'confirmed': rule.confirmed && !provisional,
               'manual': false,
               'suppressed': amount == 0,
               'calculation': explanation.join('\n'),

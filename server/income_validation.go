@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"time"
 )
 
@@ -135,7 +136,7 @@ func validateIncomeRule(data map[string]any) bool {
 
 func validateAbsenceBenefit(raw any, start, end string) bool {
 	d, ok := raw.(map[string]any)
-	if !ok || len(d) != 6 {
+	if !ok {
 		return false
 	}
 	if _, ok := d["paid"].(bool); !ok {
@@ -152,9 +153,79 @@ func validateAbsenceBenefit(raw any, start, end string) bool {
 	first, _ := time.Parse("2006-01-02", start)
 	last, _ := time.Parse("2006-01-02", end)
 	days := int64(last.Sub(first).Hours()/24) + 1 - int64(len(excluded))
-	if !aOK || !dOK || amount > 0 && daily > 0 || !ok || err != nil || parsed.Format("2006-01-02") != date || !eOK || days < 0 || last.Sub(first).Hours() > 730*24 || daily > 0 && days > 9000000000000/daily {
+	if !aOK || !dOK || amount > 0 && daily > 0 || !ok || err != nil || parsed.Format("2006-01-02") != date || !eOK || days < 0 || last.Sub(first).Hours() > 730*24 {
 		return false
 	}
+	for key := range d {
+		switch key {
+		case "paid", "confirmed", "amount", "daily", "date", "excluded", "rate", "minimum", "maximum", "provisional", "parts":
+		default:
+			return false
+		}
+	}
+	rate, low, high := int64(10000), int64(0), int64(9000000000000)
+	for key, target := range map[string]*int64{"rate": &rate, "minimum": &low, "maximum": &high} {
+		if raw, exists := d[key]; exists {
+			value, ok := incomeInteger(raw, 0, 9000000000000)
+			if !ok {
+				return false
+			}
+			*target = value
+		}
+	}
+	if rate > 10000 || low > high {
+		return false
+	}
+	if raw, exists := d["provisional"]; exists {
+		if _, ok := raw.(bool); !ok {
+			return false
+		}
+	}
+	total := amount
+	if daily > 0 {
+		product := new(big.Int).Mul(big.NewInt(daily*days), big.NewInt(rate))
+		product.Add(product, big.NewInt(5000))
+		product.Div(product, big.NewInt(10000))
+		if product.Cmp(big.NewInt(high)) > 0 {
+			total = high
+		} else {
+			total = product.Int64()
+		}
+		if total < low {
+			total = low
+		}
+	}
+	if d["paid"] == false {
+		total = 0
+	}
+	if raw, exists := d["parts"]; exists {
+		parts, ok := raw.([]any)
+		if !ok || len(parts) > 31 {
+			return false
+		}
+		var sum, lastAmount int64
+		for i, raw := range parts {
+			part, ok := raw.(map[string]any)
+			if !ok || len(part) != 2 {
+				return false
+			}
+			date, ok := part["date"].(string)
+			parsed, err := time.Parse("2006-01-02", date)
+			if !ok || err != nil || parsed.Format("2006-01-02") != date {
+				return false
+			}
+			value, ok := incomeInteger(part["amount"], 0, 9000000000000)
+			if !ok || value == 0 && i != len(parts)-1 {
+				return false
+			}
+			sum += value
+			lastAmount = value
+		}
+		if len(parts) > 0 && (sum > total || lastAmount != 0 && sum != total) {
+			return false
+		}
+	}
+
 	for day := range excluded {
 		if day < start || day > end {
 			return false

@@ -3,6 +3,117 @@ import 'package:poluchka_app/budget.dart';
 
 void main() {
   test(
+    'больничный: предварительное окончание, процент, пределы и продление частей',
+    () {
+      final b = Budget(),
+          source = b.incomeSource('Работа'),
+          account = b.account('Карта', 0);
+      b.incomeRule(
+        IncomeRule(
+          source: source,
+          target: 'salary',
+          from: '2026-12-01',
+          amount: 31000,
+          confirmed: true,
+          effects: const {
+            'vacation': IncomeEffect(),
+            'sick': IncomeEffect(mode: 'proportional', calendar: 'calendar'),
+          },
+        ),
+      );
+      b.applyIncomePreview(b.incomePreview(source, 'salary', '2026-12'));
+      final id = b.incomeAbsence(
+        source,
+        'sick',
+        '2026-12-30',
+        '2027-01-03',
+        benefit: const AbsenceBenefit(
+          date: '2027-01-10',
+          daily: 1000,
+          rate: 6000,
+          minimum: 2000,
+          maximum: 5000,
+          provisional: true,
+          confirmed: true,
+          parts: [
+            {'date': '2027-01-10', 'amount': 1000},
+            {'date': '2027-01-20', 'amount': 0},
+          ],
+        ),
+      );
+      expect(b.record('absencepay:$id:1').data['amount'], 2000);
+      expect(b.record('absencepay:$id:0').data['confirmed'], false);
+      expect(
+        b.expectations
+            .firstWhere((e) => e.data['source'] == source)
+            .data['confirmed'],
+        false,
+      );
+      b.operation(
+        'income',
+        account,
+        500,
+        '2027-01-11',
+        expected: 'absencepay:$id:0',
+      );
+      b.incomeAbsence(
+        source,
+        'sick',
+        '2026-12-30',
+        '2027-01-10',
+        id: id,
+        benefit: const AbsenceBenefit(
+          date: '2027-01-10',
+          daily: 1000,
+          rate: 8000,
+          maximum: 5000,
+          confirmed: true,
+          parts: [
+            {'date': '2027-01-10', 'amount': 1000},
+            {'date': '2027-01-25', 'amount': 0},
+          ],
+        ),
+      );
+      expect(b.record('absencepay:$id:1').data['amount'], 4000);
+      expect(b.record('absencepay:$id:1').data['date'], '2027-01-25');
+      expect(b.received('absencepay:$id:0'), 500);
+      expect(b.total, 500);
+      expect(b.expectations, hasLength(3));
+      expect(
+        const AbsenceBenefit(
+          date: '2026-01-01',
+          daily: 1000,
+          rate: 0,
+          minimum: 300,
+        ).total('2026-01-01', '2026-01-01'),
+        300,
+      );
+      final count = b.events.length;
+      expect(
+        () => b.incomeAbsence(
+          source,
+          'sick',
+          '2026-12-30',
+          '2027-01-10',
+          id: id,
+          benefit: const AbsenceBenefit(
+            date: '2027-01-10',
+            amount: 100,
+            parts: [
+              {'date': '2027-01-10', 'amount': 200},
+            ],
+          ),
+        ),
+        throwsFormatException,
+      );
+      expect(b.events.length, count);
+      final restored = Budget.fromJson(b.toJson());
+      restored.merge(b.events);
+      expect(restored.expectations, hasLength(3));
+    },
+  );
+
+  test(
     'отпускные до отпуска, переход года, правка и отмена сохраняют факт',
     () {
       final b = Budget(),

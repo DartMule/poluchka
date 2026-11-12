@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -97,5 +98,28 @@ func TestAbsenceBenefitSchema(t *testing.T) {
 		if _, err := mergeEvents(base, []Event{e}); err == nil {
 			t.Fatal("invalid benefit", key)
 		}
+	}
+}
+
+func TestSickBenefitParts(t *testing.T) {
+	d := map[string]any{"paid": true, "confirmed": true, "amount": 0, "daily": 1000, "date": "2027-01-10", "excluded": []string{}, "rate": 6000, "minimum": 2000, "maximum": 5000, "provisional": true, "parts": []map[string]any{{"date": "2027-01-10", "amount": 1000}, {"date": "2027-01-20", "amount": 0}}}
+	valid := func() bool {
+		raw, _ := json.Marshal(d)
+		var decoded any
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.UseNumber()
+		_ = decoder.Decode(&decoded)
+		return validateAbsenceBenefit(decoded, "2026-12-30", "2027-01-03")
+	}
+	if !valid() {
+		t.Fatal("valid sick parts rejected")
+	}
+	for key, value := range map[string]any{"rate": 10001, "minimum": 6000, "parts": []map[string]any{{"date": "2027-01-10", "amount": 4000}}, "provisional": "yes"} {
+		before := d[key]
+		d[key] = value
+		if valid() {
+			t.Fatal("invalid accepted", key)
+		}
+		d[key] = before
 	}
 }

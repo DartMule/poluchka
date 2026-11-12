@@ -313,6 +313,47 @@ class _IncomePanelState extends State<IncomePanel> {
         choices: const {'no': 'Предварительная оценка', 'yes': 'Подтверждено'},
       ),
       FieldSpec(
+        'benefit-provisional',
+        'Дата окончания',
+        value: (item?.data['benefit'] as Map?)?['provisional'] == true
+            ? 'yes'
+            : 'no',
+        choices: const {
+          'no': 'Окончание известно',
+          'yes': 'Предполагаемая дата; окончание неизвестно',
+        },
+      ),
+      FieldSpec(
+        'benefit-rate',
+        'Доля оплаты дневной базы, %',
+        value: ((item?.data['benefit'] as Map?)?['rate'] as int? ?? 10000)
+            .toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'benefit-min',
+        'Минимум итоговой оценки, RUB',
+        value: ((item?.data['benefit'] as Map?)?['minimum'] as int? ?? 0)
+            .toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'benefit-max',
+        'Максимум итоговой оценки, RUB',
+        value: ((item?.data['benefit'] as Map?)?['maximum'] as int? ?? maxMoney)
+            .toStringAsFixedKopecks(),
+        numeric: true,
+      ),
+      FieldSpec(
+        'benefit-parts',
+        'Части: дата=RUB; дата=RUB (0 последней — остаток); пусто — одна выплата',
+        value: [
+          for (final part
+              in (item?.data['benefit'] as Map?)?['parts'] as List? ?? [])
+            '${part['date']}=${(part['amount'] as int).toStringAsFixedKopecks()}',
+        ].join('; '),
+      ),
+      FieldSpec(
         'absence-state',
         'Состояние',
         value: item?.data['cancelled'] == true ? 'cancelled' : 'active',
@@ -331,6 +372,24 @@ class _IncomePanelState extends State<IncomePanel> {
         id: item?.entity,
         cancelled: v['absence-state'] == 'cancelled',
         benefit: AbsenceBenefit(
+          provisional: v['benefit-provisional'] == 'yes',
+          rate: money(v['benefit-rate']!),
+          minimum: money(v['benefit-min']!),
+          maximum: money(v['benefit-max']!),
+          parts: v['benefit-parts']!
+              .split(';')
+              .where((e) => e.trim().isNotEmpty)
+              .map((e) {
+                final pair = e.trim().split('=');
+                if (pair.length != 2) {
+                  throw const FormatException('Части: дата=сумма; дата=сумма');
+                }
+                return <String, dynamic>{
+                  'date': pair[0].trim(),
+                  'amount': money(pair[1]),
+                };
+              })
+              .toList(),
           paid: v['benefit-paid'] == 'yes',
           amount: money(v['benefit-amount']!),
           daily: money(v['benefit-daily']!),
