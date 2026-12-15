@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,10 +23,22 @@ func TestUIFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.configureTelegram(strings.Repeat("f", 64), "42")
 	current := time.Now()
 	s.now = func() time.Time { return current }
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/test-telegram-code":
+			var in struct {
+				TelegramID int64 `json:"telegramId"`
+			}
+			json.NewDecoder(r.Body).Decode(&in)
+			s.mu.Lock()
+			identity := "tg:" + strconv.FormatInt(in.TelegramID, 10)
+			s.state.TelegramAccess[identity] = telegramAccess{Status: "approved", Request: "0123456789abcdef"}
+			code := s.issueTelegramCode(identity, time.Now())
+			s.mu.Unlock()
+			reply(w, 200, map[string]string{"code": code})
 		case "/test-mail":
 			var in struct {
 				Email string `json:"email"`

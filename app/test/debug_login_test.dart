@@ -19,8 +19,9 @@ class LoginRepository extends Repository {
     String email,
     String code, {
     bool debug = false,
+    bool telegram = false,
   }) async {
-    submitted = [server, email, code, debug];
+    submitted = [server, email, code, debug, telegram];
   }
 }
 
@@ -31,6 +32,25 @@ void main() {
       final repo = LoginRepository();
       addTearDown(repo.dispose);
       await tester.pumpWidget(MaterialApp(home: LoginPage(repository: repo)));
+      if (!localDebugLogin) {
+        expect(find.byKey(const Key('email')), findsNothing);
+        expect(find.text('Войти без кода (debug)'), findsNothing);
+        expect(repo.submitted, isNull);
+        return;
+      }
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const Key('email')))
+            .controller!
+            .text,
+        'debug@poluchka.local',
+      );
+      await tester.scrollUntilVisible(
+        find.text('Войти без кода (debug)'),
+        120,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Войти без кода (debug)'));
       await tester.pumpAndSettle();
       expect(repo.requested, 0);
@@ -39,28 +59,37 @@ void main() {
         'debug@poluchka.local',
         '',
         true,
+        false,
       ]);
-      expect(find.byKey(const Key('code')), findsNothing);
+      expect(find.byKey(const Key('code')), findsOneWidget);
     },
   );
-  testWidgets('обычный вход продолжает запрашивать и передавать код', (
+  testWidgets('SC-01: вход передаёт только одноразовый код Telegram', (
     tester,
   ) async {
     final repo = LoginRepository();
     addTearDown(repo.dispose);
     await tester.pumpWidget(MaterialApp(home: LoginPage(repository: repo)));
-    await tester.enterText(find.byKey(const Key('email')), 'user@example.com');
-    await tester.tap(find.text('Получить код'));
+    expect(find.text('Получить код'), findsNothing);
+    await tester.enterText(
+      find.byKey(const Key('code')),
+      ' aabbccdd0011223344556677 ',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Войти'),
+      120,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
-    expect(repo.requested, 1);
-    await tester.enterText(find.byKey(const Key('code')), '123456');
     await tester.tap(find.text('Войти'));
     await tester.pumpAndSettle();
+    expect(repo.requested, 0);
     expect(repo.submitted, [
       'http://127.0.0.1:8080',
-      'user@example.com',
-      '123456',
+      '',
+      'aabbccdd0011223344556677',
       false,
+      true,
     ]);
   });
 }

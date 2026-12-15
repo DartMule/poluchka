@@ -43,6 +43,9 @@ void main() {
       await tester.pumpAndSettle();
       Future<void> tap(String text) async {
         await tester.ensureVisible(find.text(text));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(text));
+        await tester.pumpAndSettle();
         await tester.tap(find.text(text));
         await tester.pumpAndSettle();
       }
@@ -70,7 +73,7 @@ void main() {
       expect(repo.budget.total, 100000);
       expect(repo.budget.reserved(now), 0);
       expect(
-        find.textContaining('Резерв 0,00 ₽ · не хватает 200,00 ₽'),
+        find.textContaining('Резерв 0 ₽ · не хватает 200 ₽'),
         findsOneWidget,
       );
       await tap('Зарезервировать на платёж');
@@ -79,14 +82,14 @@ void main() {
       expect(repo.budget.saved(goal), 5000);
       expect(repo.budget.reserved(now), 5000);
       expect(
-        find.textContaining('Резерв 50,00 ₽ · не хватает 150,00 ₽'),
+        find.textContaining('Резерв 50 ₽ · не хватает 150 ₽'),
         findsOneWidget,
       );
-      await tap('Полис · 200,00 ₽');
+      await tap('Полис');
       await tester.enterText(find.byKey(const Key('amount')), '150');
       await save();
       expect(
-        find.textContaining('Резерв 50,00 ₽ · не хватает 100,00 ₽'),
+        find.textContaining('Резерв 50 ₽ · не хватает 100 ₽'),
         findsOneWidget,
       );
       await tap('Оплатить');

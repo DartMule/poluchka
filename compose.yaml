@@ -9,13 +9,21 @@ services:
       STATE_FILE: /data/state/state.json
       BACKUP_DIR: /data/backups
       BACKUP_INTERVAL: "${BACKUP_INTERVAL:-24h}"
-      SMTP_ADDR: "${SMTP_ADDR:?Укажите SMTP_ADDR в .env}"
-      SMTP_FROM: "${SMTP_FROM:?Укажите SMTP_FROM в .env}"
-      SMTP_USER: "${SMTP_USER:-}"
-      SMTP_PASSWORD: "${SMTP_PASSWORD:-}"
+      TELEGRAM_BRIDGE_KEY: "${TELEGRAM_BRIDGE_KEY:?Укажите TELEGRAM_BRIDGE_KEY в .env}"
+      TELEGRAM_ADMIN_IDS: "${TELEGRAM_ADMIN_IDS:?Укажите TELEGRAM_ADMIN_IDS в .env}"
     volumes:
       - server-data:/data/state
       - server-backups:/data/backups
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     read_only: true
     cap_drop:
       - ALL

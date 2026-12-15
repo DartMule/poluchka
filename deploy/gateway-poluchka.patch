@@ -1,0 +1,298 @@
+--- a/src/lib/telegram-bot.ts
++++ b/src/lib/telegram-bot.ts
+@@ -1,3 +1,4 @@
++import { handlePoluchkaUpdate } from './poluchka-bot';
+ import { randomBytes } from 'node:crypto';
+ import { createSelectedServicesConfig, loadRoutingFiles, ROUTING_SERVER_KEY } from './vpn-routing';
+ import { request as httpsRequest } from 'node:https';
+@@ -355,6 +356,20 @@
+ }
+ 
+ export async function handleTelegramUpdate(input: TelegramBotInput): Promise<void> {
++  if (await handlePoluchkaUpdate({
++    update: input.update,
++    adminTelegramIds: input.adminTelegramIds ?? [],
++    sendMessage: input.sendMessage,
++    apiUrl: process.env.POLUCHKA_API_URL,
++    bridgeKey: process.env.POLUCHKA_BRIDGE_KEY,
++  })) {
++    const message = input.update.message;
++    if (message?.chat.type === 'private' && message.from?.id === message.chat.id) {
++      clearRequestSession(input.db, message.from.id);
++    }
++    return;
++  }
++
+   const callback = input.update.callback_query;
+   if (callback?.data) {
+     await handleTelegramCallback(input, callback);
+@@ -427,7 +442,14 @@
+ }
+ 
+ async function sendCommandPanel(input: TelegramBotInput, chatId: number): Promise<void> {
+-  await input.sendMessage(chatId, 'Выберите действие:', { replyMarkup: COMMAND_PANEL_MARKUP });
++  const markup = process.env.POLUCHKA_API_URL && process.env.POLUCHKA_BRIDGE_KEY
++    ? { ...COMMAND_PANEL_MARKUP, keyboard: [
++        [{ text: 'Мои устройства' }],
++        [{ text: 'Запросить доступ' }, { text: 'Помощь' }],
++        [{ text: 'Получка' }],
++      ] }
++    : COMMAND_PANEL_MARKUP;
++  await input.sendMessage(chatId, 'Выберите действие:', { replyMarkup: markup });
+ }
+ 
+ async function beginSubscriptionRequest(
+@@ -1572,7 +1594,9 @@
+       fetchImpl: input.fetchImpl,
+       method: 'setMyCommands',
+       body: {
+-        commands: TELEGRAM_BOT_COMMANDS,
++        commands: process.env.POLUCHKA_API_URL && process.env.POLUCHKA_BRIDGE_KEY
++          ? [...TELEGRAM_BOT_COMMANDS, { command: 'poluchka', description: 'Вход в Получку' }]
++          : TELEGRAM_BOT_COMMANDS,
+         scope: { type: 'all_private_chats' },
+       },
+     }),
+--- a/docker-compose.gateway.yml
++++ b/docker-compose.gateway.yml
+@@ -12,11 +12,14 @@
+       ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-change-me}
+       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?PUBLIC_BASE_URL must be set}
+       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
++      POLUCHKA_API_URL: ${POLUCHKA_API_URL:-}
++      POLUCHKA_BRIDGE_KEY: ${POLUCHKA_BRIDGE_KEY:-}
+       TELEGRAM_ADMIN_IDS: ${TELEGRAM_ADMIN_IDS:-}
+       PROVISIONING_SERVERS_JSON: ${PROVISIONING_SERVERS_JSON:-[]}
+       SUBSCRIPTION_HEALTHCHECK_ENABLED: ${SUBSCRIPTION_HEALTHCHECK_ENABLED:-false}
+     extra_hosts:
+       - "api.telegram.org:127.0.0.1"
++      - "poluchka.soyjanks.online:host-gateway"
+     ports:
+       - '127.0.0.1:3000:3000/tcp'
+     volumes:
+--- a/tests/telegram-bot.test.ts
++++ b/tests/telegram-bot.test.ts
+@@ -1929,3 +1929,22 @@
+     rmSync(dir, { recursive: true, force: true });
+   }
+ });
++
++test('Poluchka navigation cancels unfinished VPN name prompt', async () => {
++  const dir = mkdtempSync(join(tmpdir(), 'latin-black-poluchka-navigation-'));
++  try {
++    const db = openSqliteDatabase(join(dir, 'app.sqlite3'));
++    const replies: string[] = [];
++    for (const text of ['/request', 'Получка', 'Новый телефон']) {
++      await handleTelegramUpdate({
++        db, publicBaseUrl: 'https://example.test',
++        update: { update_id: 1, message: { message_id: 1,
++          chat: { id: 100, type: 'private' }, from: { id: 100, is_bot: false }, text,
++        } },
++        sendMessage: async (_id, reply) => { replies.push(reply); },
++      });
++    }
++    assert.equal(replies.at(-1), 'Выберите действие:');
++    db.close();
++  } finally { rmSync(dir, { recursive: true, force: true }); }
++});
+--- /dev/null
++++ b/src/lib/poluchka-bot.ts
+@@ -0,0 +1,101 @@
++import type { TelegramUpdate } from './telegram-bot';
++
++type SendMessage = (chatId: number, text: string, options?: {
++  replyMarkup: { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> };
++}) => Promise<void>;
++
++type Input = {
++  update: TelegramUpdate;
++  adminTelegramIds: number[];
++  sendMessage: SendMessage;
++  apiUrl?: string;
++  bridgeKey?: string;
++  fetch?: typeof fetch;
++};
++
++export async function handlePoluchkaUpdate(input: Input): Promise<boolean> {
++  const message = input.update.message;
++  const callback = input.update.callback_query;
++  const text = message?.text?.trim();
++  const isRequest = text === '/poluchka' || text === 'Получка' || text === '/start poluchka';
++  const isCallback = callback?.data?.startsWith('pl:') ?? false;
++  if (!isRequest && !isCallback) return false;
++
++  const from = isCallback ? callback?.from : message?.from;
++  const chat = isCallback ? callback?.message?.chat : message?.chat;
++  if (!from || from.is_bot || chat?.type !== 'private' || chat.id !== from.id) return true;
++  if (!input.apiUrl || !input.bridgeKey || input.adminTelegramIds.length === 0) {
++    await input.sendMessage(from.id, 'Вход в «Получку» пока недоступен. Попробуйте позже.');
++    return true;
++  }
++
++  let action = 'request';
++  let telegramId = from.id;
++  let request = '';
++  if (isCallback) {
++    const match = /^pl:(approve|reject|revoke):([1-9]\d{0,15}):([a-f0-9]{16})$/.exec(callback?.data ?? '');
++    if (!match || !Number.isSafeInteger(Number(match[2]))) return true;
++    if (!input.adminTelegramIds.includes(from.id)) {
++      await input.sendMessage(from.id, 'Недостаточно прав.');
++      return true;
++    }
++    action = match[1];
++    telegramId = Number(match[2]);
++    request = match[3];
++  }
++
++  try {
++    const response = await (input.fetch ?? globalThis.fetch)(new URL('/telegram/access', input.apiUrl), {
++      method: 'POST',
++      headers: { 'content-type': 'application/json', authorization: `Bearer ${input.bridgeKey}` },
++      body: JSON.stringify({ action, telegramId, actorId: from.id, request }),
++      signal: AbortSignal.timeout(10_000),
++    });
++    if (!response.ok) {
++      const description = response.status === 429
++        ? 'Подождите минуту и повторите запрос к «Получке».'
++        : response.status === 409
++          ? 'Заявка уже обработана или устарела. Запросите доступ заново.'
++          : 'Сервис «Получки» недоступен. Попробуйте позже.';
++      await input.sendMessage(from.id, description);
++      return true;
++    }
++    const result = await response.json() as { status?: string; request?: string; code?: string };
++    if (!/^[a-f0-9]{16}$/.test(result.request ?? '')) throw new Error('Invalid bridge response');
++    const button = (label: string, operation: string) => ({
++      text: label, callback_data: `pl:${operation}:${telegramId}:${result.request}`,
++    });
++    if (result.status === 'pending') {
++      for (const adminId of input.adminTelegramIds) {
++        await input.sendMessage(adminId, [
++          'Заявка на доступ к «Получке»',
++          `Telegram ID: ${telegramId}`,
++          from.first_name ? `Имя: ${from.first_name}` : '',
++          from.username ? `Username: @${from.username}` : '',
++        ].filter(Boolean).join('\n'), {
++          replyMarkup: { inline_keyboard: [[button('Одобрить', 'approve'), button('Отклонить', 'reject')]] },
++        });
++      }
++      await input.sendMessage(from.id, 'Заявка в «Получку» отправлена владельцу на одобрение.');
++    } else if (result.status === 'approved' && /^[a-f0-9]{24}$/.test(result.code ?? '')) {
++      await input.sendMessage(telegramId,
++        `Код входа в «Получку»:\n\n${result.code}\n\nВставьте его в приложении. Код одноразовый и действует 10 минут. Не передавайте его другим людям.`,
++      );
++      if (action === 'approve') {
++        await input.sendMessage(from.id, `Доступ к «Получке» одобрен: ${telegramId}`, {
++          replyMarkup: { inline_keyboard: [[button('Отозвать доступ к «Получке»', 'revoke')]] },
++        });
++      }
++    } else if (result.status === 'rejected' || result.status === 'revoked') {
++      const description = result.status === 'rejected' ? 'отклонён' : 'отозван';
++      await input.sendMessage(telegramId, `Доступ к «Получке» ${description}.`);
++      await input.sendMessage(from.id, `Доступ к «Получке» ${description}: ${telegramId}`);
++    } else {
++      throw new Error('Invalid bridge response');
++    }
++  } catch {
++    // Не передаём в сообщения ключ моста, код входа или детали сетевой ошибки.
++    await input.sendMessage(from.id, 'Не удалось завершить запрос к «Получке». Попробуйте позже.');
++  }
++  return true;
++}
+--- /dev/null
++++ b/tests/poluchka-bot.test.ts
+@@ -0,0 +1,94 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import { handlePoluchkaUpdate } from '../src/lib/poluchka-bot';
++import type { TelegramUpdate } from '../src/lib/telegram-bot';
++
++const requestId = '0123456789abcdef';
++const code = 'abcdef0123456789abcdef01';
++const update = (id = 100): TelegramUpdate => ({ update_id: 1, message: {
++  message_id: 10, chat: { id, type: 'private' }, from: { id, is_bot: false, first_name: 'User' }, text: '/poluchka',
++} });
++const callback = (actor: number, action: string): TelegramUpdate => ({ update_id: 2, callback_query: {
++  id: 'callback', from: { id: actor, is_bot: false },
++  message: { message_id: 11, chat: { id: actor, type: 'private' } }, data: `pl:${action}:100:${requestId}`,
++} });
++
++function fixture(result: object, status = 200) {
++  const replies: Array<{ id: number; text: string; options: unknown }> = [];
++  const calls: Array<{ url: string; body: unknown; authorization: string | undefined }> = [];
++  const input = {
++    update: update(), adminTelegramIds: [42], apiUrl: 'https://poluchka.example', bridgeKey: 'private-bridge-key',
++    sendMessage: async (id: number, text: string, options?: unknown) => { replies.push({ id, text, options }); },
++    fetch: (async (url: string | URL | Request, options?: RequestInit) => {
++      calls.push({ url: String(url), body: JSON.parse(String(options?.body)),
++        authorization: (options?.headers as Record<string, string>).authorization });
++      return new Response(JSON.stringify(result), { status });
++    }) as typeof fetch,
++  };
++  return { replies, calls, input };
++}
++
++test('Poluchka request sends approval buttons to configured admin only', async () => {
++  const f = fixture({ status: 'pending', request: requestId });
++  assert.equal(await handlePoluchkaUpdate(f.input), true);
++  assert.deepEqual(f.calls[0].body, { action: 'request', telegramId: 100, actorId: 100, request: '' });
++  assert.equal(f.calls[0].authorization, 'Bearer private-bridge-key');
++  assert.deepEqual(f.replies.map(r => r.id), [42, 100]);
++  assert.match(JSON.stringify(f.replies[0].options), /pl:approve:100:0123456789abcdef/);
++});
++
++test('Only owner can approve; login code goes to requester, not owner', async () => {
++  const f = fixture({ status: 'approved', request: requestId, code });
++  f.input.update = callback(42, 'approve');
++  await handlePoluchkaUpdate(f.input);
++  assert.equal(f.replies[0].id, 100);
++  assert.match(f.replies[0].text, new RegExp(code));
++  assert.equal(f.replies[1].id, 42);
++  assert.doesNotMatch(f.replies[1].text, new RegExp(code));
++  assert.match(JSON.stringify(f.replies[1].options), /pl:revoke/);
++  f.calls.length = 0;
++  f.input.update = callback(100, 'approve');
++  await handlePoluchkaUpdate(f.input);
++  assert.equal(f.calls.length, 0);
++});
++
++test('Approved user gets fresh code without another admin request', async () => {
++  const f = fixture({ status: 'approved', request: requestId, code });
++  await handlePoluchkaUpdate(f.input);
++  assert.deepEqual(f.replies.map(r => r.id), [100]);
++});
++
++test('Group, mismatched chat and bot updates do not reach bridge', async () => {
++  for (const kind of ['group', 'mismatch', 'bot']) {
++    const f = fixture({});
++    if (kind === 'group') f.input.update.message!.chat.type = 'group';
++    if (kind === 'mismatch') f.input.update.message!.chat.id = 999;
++    if (kind === 'bot') f.input.update.message!.from!.is_bot = true;
++    await handlePoluchkaUpdate(f.input);
++    assert.equal(f.calls.length, 0);
++    assert.equal(f.replies.length, 0);
++  }
++});
++
++test('Reject and revoke notify requester and owner; stale actions do not disclose secrets', async () => {
++  for (const action of ['reject', 'revoke']) {
++    const f = fixture({ status: action === 'reject' ? 'rejected' : 'revoked', request: requestId });
++    f.input.update = callback(42, action);
++    await handlePoluchkaUpdate(f.input);
++    assert.deepEqual(f.replies.map(r => r.id), [100, 42]);
++  }
++  const f = fixture({ error: 'private-bridge-key' }, 409);
++  f.input.update = callback(42, 'approve');
++  await handlePoluchkaUpdate(f.input);
++  assert.doesNotMatch(JSON.stringify(f.replies), /private-bridge-key/);
++});
++
++test('VPN commands fall through; unavailable Poluchka does not consume a device name', async () => {
++  const f = fixture({});
++  f.input.update.message!.text = '/subscriptions';
++  assert.equal(await handlePoluchkaUpdate(f.input), false);
++  f.input.update.message!.text = 'Получка';
++  f.input.bridgeKey = '';
++  assert.equal(await handlePoluchkaUpdate(f.input), true);
++  assert.equal(f.calls.length, 0);
++});

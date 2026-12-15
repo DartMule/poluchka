@@ -122,6 +122,7 @@ class Repository extends ChangeNotifier {
     String email,
     String code, {
     bool debug = false,
+    bool telegram = false,
   }) => _serial(() async {
     if (debug && !kDebugMode) {
       throw const FormatException(
@@ -129,10 +130,14 @@ class Repository extends ChangeNotifier {
       );
     }
     final api = Api(Uri.parse(server)),
-        auth = await api.post(debug ? '/auth/debug' : '/auth/verify', {
-          'email': email,
-          if (!debug) 'code': code,
-        });
+        auth = await api.post(
+          debug
+              ? '/auth/debug'
+              : telegram
+              ? '/auth/telegram'
+              : '/auth/verify',
+          {if (!telegram || debug) 'email': email, if (!debug) 'code': code},
+        );
     final response = await api.post('/sync', {
       'events': <dynamic>[],
     }, token: auth['token'] as String);

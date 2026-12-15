@@ -39,10 +39,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Со всеми ожидаемыми премиями').last);
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('50,00 ₽ · Квартальная премия · оценка'),
-        findsOneWidget,
-      );
+      expect(find.text('Квартальная премия · оценка'), findsOneWidget);
       expect(b.total, 1000);
       expect(tester.takeException(), null);
     },

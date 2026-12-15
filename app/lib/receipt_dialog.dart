@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
 import 'repository.dart';
+import 'design_system.dart';
+import 'dashboard.dart';
 
 class ReceiptDialog extends StatefulWidget {
   final Repository repository;
@@ -86,7 +88,9 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
       });
       if (mounted) Navigator.pop(context);
     } catch (e) {
-      if (mounted) setState(() => error = e.toString());
+      if (mounted) {
+        setState(() => error = e is FormatException ? e.message : e.toString());
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -110,19 +114,28 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
       }
     }
     return AlertDialog(
-      title: Text(
-        widget.type == 'refund' ? 'Возврат покупки' : 'Возмещение расходов',
+      constraints: const BoxConstraints(maxWidth: 560),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+      contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+      title: FormDialogTitle(
+        title: widget.type == 'refund'
+            ? 'Возврат покупки'
+            : 'Возмещение расходов',
+        icon: Icons.undo,
+        description:
+            'Укажите фактически полученные суммы по исходным расходам.',
       ),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            spacing: 16,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'Укажите фактически полученные суммы по исходным расходам. Ожидание без поступления задаётся в плане.',
-              ),
+              const Text('Ожидание без поступления задаётся в плане.'),
               if (widget.type != 'refund' || amounts.isEmpty) ...[
                 KeyedSubtree(
                   key: ValueKey(amounts.keys.join(',')),
@@ -131,6 +144,8 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                     initialValue: source,
                     isExpanded: true,
                     decoration: const InputDecoration(
+                      filled: true,
+                      fillColor: Color(0xFFF8F7FA),
                       labelText: 'Исходный расход',
                     ),
                     items: [
@@ -181,7 +196,9 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                           decimal: true,
                         ),
                         decoration: InputDecoration(
-                          labelText: '${label(entry.key)}, RUB',
+                          filled: true,
+                          fillColor: AppColors.accentSoft,
+                          labelText: '${label(entry.key)}, ₽',
                         ),
                         onChanged: (_) => setState(() {}),
                       ),
@@ -201,12 +218,21 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                     ),
                   ],
                 ),
-              Text(validAmounts ? 'Всего ${rub(total)}' : 'Проверьте суммы'),
+              if (validAmounts)
+                MoneyMetric(
+                  label: 'Всего к зачислению',
+                  value: dashboardMoney(total),
+                  emphasized: true,
+                )
+              else
+                const StatusNotice(title: 'Проверьте суммы', warning: true),
               DropdownButtonFormField<String>(
                 key: const Key('receipt-account'),
                 initialValue: account,
                 isExpanded: true,
                 decoration: const InputDecoration(
+                  filled: true,
+                  fillColor: Color(0xFFF8F7FA),
                   labelText: 'Счёт поступления',
                 ),
                 items: [
@@ -225,14 +251,20 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                 controller: date,
                 enabled: !busy,
                 decoration: const InputDecoration(
+                  filled: true,
+                  fillColor: Color(0xFFF8F7FA),
                   labelText: 'Дата поступления, ГГГГ-ММ-ДД',
                 ),
               ),
               TextField(
                 key: const Key('receipt-note'),
                 controller: note,
+                minLines: 2,
+                maxLines: 3,
                 enabled: !busy,
                 decoration: const InputDecoration(
+                  filled: true,
+                  fillColor: Color(0xFFF8F7FA),
                   labelText: 'Кто вернул деньги / заметка',
                 ),
               ),
@@ -241,6 +273,8 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                 initialValue: expected,
                 isExpanded: true,
                 decoration: const InputDecoration(
+                  filled: true,
+                  fillColor: Color(0xFFF8F7FA),
                   labelText: 'Связать с ожиданием',
                 ),
                 items: [
@@ -262,7 +296,13 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                     ? null
                     : (value) => setState(() => expected = value ?? 'none'),
               ),
-              if (error != null) Text(error!, key: const Key('receipt-error')),
+              if (error != null)
+                StatusNotice(
+                  key: const Key('receipt-error'),
+                  title: 'Не удалось сохранить',
+                  message: error,
+                  warning: true,
+                ),
               if (busy) const LinearProgressIndicator(),
             ],
           ),
@@ -272,15 +312,17 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
         if (widget.operation != null)
           TextButton(
             onPressed: busy ? null : () => save(cancel: true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
             child: const Text('Отменить запись'),
           ),
         TextButton(
           onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('Назад'),
+          child: const Text('Отмена'),
         ),
-        FilledButton(
+        FilledButton.icon(
           onPressed: busy ? null : save,
-          child: const Text('Сохранить'),
+          icon: const Icon(Icons.check, size: 18),
+          label: const Text('Сохранить'),
         ),
       ],
     );

@@ -21,14 +21,17 @@ void main() {
       ),
     );
     expect(
-      find.text('Первый кассовый разрыв 2026-11-05: 10,00 ₽'),
+      find.textContaining('Первый кассовый разрыв 5 ноября'),
       findsOneWidget,
     );
     await tester.ensureVisible(find.text('Показать дни прогноза'));
     await tester.tap(find.text('Показать дни прогноза'));
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('2026-11-05 · прогноз -10,00 ₽'),
+      find.descendant(
+        of: find.byKey(const ValueKey('cash-day:2026-11-05')),
+        matching: find.text('−10 ₽'),
+      ),
       findsOneWidget,
     );
     expect(tester.takeException(), null);

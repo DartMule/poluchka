@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'design_system.dart';
 import 'repository.dart';
 import 'entry_dialog.dart';
 
@@ -121,10 +122,11 @@ class _EventExpensesPanelState extends State<EventExpensesPanel> {
     if (events.isEmpty) return const SizedBox.shrink();
     final costs = b.eventCosts(event, DateTime.now());
     return Column(
+      spacing: 16,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const Divider(),
-        const Text('Расходы отпуска и болезни'),
+        const SectionHeading('Расходы отпуска и болезни'),
         DropdownButtonFormField<String>(
           key: ValueKey('event:$event'),
           initialValue: event,

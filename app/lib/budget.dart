@@ -464,37 +464,45 @@ class Budget {
       _sumExpenses(month, category, false);
   int planExpenses(String month, [String? category]) =>
       _sumExpenses(month, category, true);
-  int _sumExpenses(String month, String? category, bool everyday) =>
-      records('operation').fold(0, (sum, op) {
-        final d = op.data;
-        if (everyday && d['payment'] != null) return sum;
-        if (!(d['date'] as String).startsWith(month)) return sum;
-        if (receiptTypes.contains(d['type'])) {
-          for (final entry in Map<String, int>.from(
-            d['allocations'] as Map,
-          ).entries) {
-            final source = heads[entry.key]?.first;
-            if (source == null || source.data['type'] != 'expense') continue;
-            if (everyday && source.data['payment'] != null) continue;
-            if (category == null || source.data['category'] == category) {
-              sum -= entry.value;
-            }
-          }
-          return sum;
+  int planExpensesThrough(DateTime day) =>
+      _sumExpenses(monthKey(day), null, true, through: dateKey(day));
+  int _sumExpenses(
+    String month,
+    String? category,
+    bool everyday, {
+    String? through,
+  }) => records('operation').fold(0, (sum, op) {
+    final d = op.data;
+    if (everyday && d['payment'] != null) return sum;
+    if (!(d['date'] as String).startsWith(month)) return sum;
+    if (through != null && (d['date'] as String).compareTo(through) > 0) {
+      return sum;
+    }
+    if (receiptTypes.contains(d['type'])) {
+      for (final entry in Map<String, int>.from(
+        d['allocations'] as Map,
+      ).entries) {
+        final source = heads[entry.key]?.first;
+        if (source == null || source.data['type'] != 'expense') continue;
+        if (everyday && source.data['payment'] != null) continue;
+        if (category == null || source.data['category'] == category) {
+          sum -= entry.value;
         }
-        final unresolved =
-            d['type'] == 'adjustment' && (d['amount'] as int) < 0;
-        if (category != null &&
-            (unresolved ? 'Неразобранное' : d['category']) != category) {
-          return sum;
-        }
-        return sum +
-            (d['type'] == 'expense'
-                ? d['amount'] as int
-                : unresolved
-                ? -(d['amount'] as int)
-                : 0);
-      });
+      }
+      return sum;
+    }
+    final unresolved = d['type'] == 'adjustment' && (d['amount'] as int) < 0;
+    if (category != null &&
+        (unresolved ? 'Неразобранное' : d['category']) != category) {
+      return sum;
+    }
+    return sum +
+        (d['type'] == 'expense'
+            ? d['amount'] as int
+            : unresolved
+            ? -(d['amount'] as int)
+            : 0);
+  });
   int income(String month) => records('operation')
       .where(
         (o) =>
@@ -1031,6 +1039,13 @@ class Budget {
     if (category.isEmpty) {
       throw const FormatException('Укажите категорию покупки');
     }
+    return _purchase(amount, category, today);
+  }
+
+  // Общая оценка без привязки к лимиту отдельной категории.
+  Purchase spendingCapacity(DateTime today) => _purchase(1, null, today);
+
+  Purchase _purchase(int amount, String? category, DateTime today) {
     final reasons = <String>[...receiptProblems],
         income = nextIncome(today),
         horizon = income ?? DateTime(today.year, today.month + 1, 1);

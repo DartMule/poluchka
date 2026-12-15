@@ -40,12 +40,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('buffer-target')), '200');
     await tester.tap(find.text('Сохранить'));
     await tester.pumpAndSettle();
-    expect(
-      find.text(
-        'Защищено 200,00 ₽ · обеспечено 100,00 ₽ · не хватает 100,00 ₽',
-      ),
-      findsOneWidget,
-    );
+    expect(find.text('Обеспечено 100 ₽ · не хватает 100 ₽'), findsOneWidget);
     expect(repo.budget.total, 10000);
     await tester.tap(find.text('Прогноз подушки по дням'));
     await tester.pumpAndSettle();

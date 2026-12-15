@@ -1,0 +1,15 @@
+# Linux VPS: nginx на хосте, API доступен только на loopback.
+services:
+  server:
+    extends:
+      file: compose.yaml
+      service: server
+    ports: !reset []
+    network_mode: host
+    environment:
+      LISTEN_ADDR: "127.0.0.1:8080"
+      TRUSTED_PROXY_IP: "127.0.0.1"
+
+volumes:
+  server-data:
+  server-backups:

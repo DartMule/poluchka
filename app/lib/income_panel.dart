@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'design_system.dart';
 import 'repository.dart';
 import 'entry_dialog.dart';
 
@@ -496,9 +497,10 @@ class _IncomePanelState extends State<IncomePanel> {
 
   @override
   Widget build(BuildContext context) => Column(
+    spacing: 16,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      const Text('Расчёт ожидаемых доходов'),
+      const SectionHeading('Расчёт ожидаемых доходов'),
       const Text(
         'Календарь и формулы задаются вручную. Изменение отсутствия обновляет его выплаты и уже рассчитанные периоды зарплаты и премий. Сохранение применяет пересчёт; пересечения нужно устранить изменением дат. Полученные деньги сохраняются.',
       ),

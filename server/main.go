@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,6 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
-	"net/smtp"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -43,9 +41,11 @@ type Session struct {
 	Expires time.Time `json:"expires"`
 }
 type State struct {
-	Version  int                `json:"version"`
-	Users    map[string]User    `json:"users"`
-	Sessions map[string]Session `json:"sessions"`
+	Version        int                       `json:"version"`
+	Users          map[string]User           `json:"users"`
+	Sessions       map[string]Session        `json:"sessions"`
+	TelegramAccess map[string]telegramAccess `json:"telegramAccess,omitempty"`
+	TelegramCodes  map[string]telegramCode   `json:"telegramCodes,omitempty"`
 }
 type challenge struct {
 	digest        string
@@ -53,13 +53,16 @@ type challenge struct {
 	attempts      int
 }
 type server struct {
-	mu       sync.Mutex
-	file     string
-	state    State
-	codes    map[string]challenge
-	requests map[string][]time.Time
-	send     func(string, string) error
-	now      func() time.Time
+	telegramKey    string
+	telegramAdmins map[int64]bool
+	trustedProxy   net.IP
+	mu             sync.Mutex
+	file           string
+	state          State
+	codes          map[string]challenge
+	requests       map[string][]time.Time
+	send           func(string, string) error
+	now            func() time.Time
 }
 
 func randomID() string {
@@ -86,6 +89,12 @@ func openServer(file string, send func(string, string) error) (*server, error) {
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, err
+	}
+	if s.state.TelegramAccess == nil {
+		s.state.TelegramAccess = map[string]telegramAccess{}
+	}
+	if s.state.TelegramCodes == nil {
+		s.state.TelegramCodes = map[string]telegramCode{}
 	}
 	return s, nil
 }
@@ -176,8 +185,20 @@ func (b *bufferedResponse) Header() http.Header            { return b.headers }
 func (b *bufferedResponse) WriteHeader(code int)           { b.code = code }
 func (b *bufferedResponse) Write(data []byte) (int, error) { return b.body.Write(data) }
 func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/healthz" {
+		reply(w, http.StatusOK, map[string]string{"status": "ok"})
+		return
+	}
 	if r.Method != "POST" {
 		fail(w, 405, "POST required")
+		return
+	}
+	if r.URL.Path == "/auth/telegram" || r.URL.Path == "/telegram/access" {
+		s.serveTelegram(w, r)
+		return
+	}
+	if s.telegramKey != "" && (r.URL.Path == "/auth/request" || r.URL.Path == "/auth/verify") {
+		fail(w, 404, "not found")
 		return
 	}
 	var auth authInput
@@ -231,6 +252,15 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, auth authInput, 
 			return
 		}
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
+		// Только настроенный proxy может сообщать адрес клиента.
+		if s.trustedProxy != nil && s.trustedProxy.Equal(net.ParseIP(ip)) {
+			forwarded := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Forwarded-For")))
+			if forwarded == nil {
+				fail(w, 400, "invalid client address")
+				return
+			}
+			ip = forwarded.String()
+		}
 		// Ограничение действует и для новых адресов, чтобы не рассылать письма без лимита.
 		recent := []time.Time{}
 		for _, at := range s.requests[ip] {
@@ -316,7 +346,7 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, auth authInput, 
 		fail(w, 404, "not found")
 	}
 }
-func (s *server) signIn(w http.ResponseWriter, email string, now time.Time) {
+func (s *server) signIn(w http.ResponseWriter, email string, now time.Time) bool {
 	user, exists := s.state.Users[email]
 	if !exists {
 		user = User{Budget: randomID(), Events: []Event{}}
@@ -331,10 +361,11 @@ func (s *server) signIn(w http.ResponseWriter, email string, now time.Time) {
 			delete(s.state.Users, email)
 		}
 		fail(w, 500, "storage unavailable")
-		return
+		return false
 	}
 	delete(s.codes, email)
 	reply(w, 200, map[string]string{"token": token, "budget": user.Budget, "email": email})
+	return true
 }
 func mergeEvents(existing, incoming []Event) ([]Event, error) {
 	result := append([]Event{}, existing...)
@@ -386,75 +417,6 @@ func bytesEqualJSON(a, b []byte) bool {
 	bb, _ := json.Marshal(y)
 	return string(aa) == string(bb)
 }
-func mailTransport() (func(string, string) error, error) {
-	address := os.Getenv("SMTP_ADDR")
-	from := os.Getenv("SMTP_FROM")
-	if address == "" || from == "" {
-		return nil, errors.New("SMTP_ADDR and SMTP_FROM required")
-	}
-	if _, err := mailAddress(from); err != nil {
-		return nil, err
-	}
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	return func(to, code string) error {
-		var auth smtp.Auth
-		if user := os.Getenv("SMTP_USER"); user != "" {
-			auth = smtp.PlainAuth("", user, os.Getenv("SMTP_PASSWORD"), host)
-		}
-		body := []byte("From: " + from + "\r\nTo: " + to + "\r\nSubject: Poluchka sign-in code\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nКод входа: " + code + "\nДействует 10 минут.\n")
-		connection, err := net.DialTimeout("tcp", address, 10*time.Second)
-		if err != nil {
-			return err
-		}
-		defer connection.Close()
-		connection.SetDeadline(time.Now().Add(15 * time.Second))
-		client, err := smtp.NewClient(connection, host)
-		if err != nil {
-			return err
-		}
-		defer client.Close()
-		if ok, _ := client.Extension("STARTTLS"); ok {
-			if err = client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
-				return err
-			}
-		} else if host != "localhost" && host != "127.0.0.1" && host != "::1" {
-			return errors.New("SMTP server requires STARTTLS")
-		}
-		if auth != nil {
-			if err = client.Auth(auth); err != nil {
-				return err
-			}
-		}
-		if err = client.Mail(from); err != nil {
-			return err
-		}
-		if err = client.Rcpt(to); err != nil {
-			return err
-		}
-		writer, err := client.Data()
-		if err != nil {
-			return err
-		}
-		if _, err = writer.Write(body); err != nil {
-			writer.Close()
-			return err
-		}
-		if err = writer.Close(); err != nil {
-			return err
-		}
-		return client.Quit()
-	}, nil
-}
-func mailAddress(value string) (*mail.Address, error) {
-	a, err := mail.ParseAddress(value)
-	if err != nil || a.Address != value {
-		return nil, errors.New("invalid SMTP_FROM")
-	}
-	return a, nil
-}
 func main() {
 	restore := flag.String("restore", "", "restore backup into a missing STATE_FILE")
 	flag.Parse()
@@ -482,17 +444,21 @@ func main() {
 		log.Printf("restored %d budgets", len(source.state.Users))
 		return
 	}
-	var err error
 	transport := func(string, string) error { return errors.New("use local debug sign-in") }
-	if !debugAuth {
-		transport, err = mailTransport()
-		if err != nil {
-			log.Fatal(err)
-		}
-	}
 	s, err := openServer(file, transport)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if !debugAuth {
+		if err := s.configureTelegram(os.Getenv("TELEGRAM_BRIDGE_KEY"), os.Getenv("TELEGRAM_ADMIN_IDS")); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if value := os.Getenv("TRUSTED_PROXY_IP"); value != "" {
+		s.trustedProxy = net.ParseIP(value)
+		if s.trustedProxy == nil {
+			log.Fatal("invalid TRUSTED_PROXY_IP")
+		}
 	}
 	interval := 24 * time.Hour
 	if value := os.Getenv("BACKUP_INTERVAL"); value != "" {

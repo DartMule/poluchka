@@ -62,6 +62,9 @@ void main() {
 
       Future<void> tap(String text) async {
         await tester.ensureVisible(find.text(text));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(find.text(text));
+        await tester.pumpAndSettle();
         await tester.tap(find.text(text));
         await tester.pumpAndSettle();
       }
@@ -74,7 +77,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await page(0);
+      await page(6);
       await tap('Записать возмещение');
       await choice('source-expense', '$date · Еда · 100,00 ₽');
       await tap('Добавить расход');
@@ -91,12 +94,12 @@ void main() {
       expect(repo.budget.expenses(monthKey(DateTime.now()), 'Еда'), 6000);
       expect(repo.budget.income(monthKey(DateTime.now())), 0);
       await page(1);
-      await tap('Возмещение · 100,00 ₽ · ');
+      await tap('Возмещение');
       await tap('Отменить запись');
       expect(repo.budget.balance(cash), 0);
       expect(repo.budget.received(expected), 0);
-      expect(find.text('Отменено · Возмещение · 100,00 ₽ · '), findsOneWidget);
-      await tap('Отменено · Возмещение · 100,00 ₽ · ');
+      expect(find.text('Отменено'), findsOneWidget);
+      await tap('Возмещение');
       await tap('Сохранить');
       expect(repo.budget.balance(cash), 10000);
       expect(repo.budget.received(expected), 10000);

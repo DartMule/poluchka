@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'design_system.dart';
+import 'dashboard.dart';
+import 'budget_views.dart';
 
 class CashFlowPanel extends StatefulWidget {
   final Budget budget;
@@ -49,22 +52,22 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
       }
       forecast = comparisons[scenario];
     } catch (e) {
-      error = e.toString();
+      error = e is FormatException ? e.message : e.toString();
     }
     final gap = forecast?.firstGap;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return ContentSection(
+      title: 'Календарь выплат и расходов',
+      icon: Icons.calendar_month_outlined,
       children: [
-        const Divider(),
-        const Text('Календарь выплат и расходов'),
-        const Text(
-          'Прогноз отделён от реальных денег. В один день: сначала поступления, затем повседневный план и обязательства. Задержанные поступления не зачисляются до уточнения даты. Резервы освобождаются при прогнозной оплате один раз.',
+        Text(
+          'Прогноз отделён от реальных денег на счетах.',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
         TextField(
           key: const Key('cash-end'),
           controller: end,
           decoration: const InputDecoration(
-            labelText: 'Последний день прогноза, ГГГГ-ММ-ДД (до года)',
+            labelText: 'Горизонт прогноза, ГГГГ-ММ-ДД',
           ),
           onChanged: (_) => setState(() {}),
         ),
@@ -79,14 +82,27 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
           ],
           onChanged: (value) => setState(() => scenario = value!),
         ),
-        const Text(
-          'Премия в ожиданиях ещё не получена. Оптимистичный прогноз не меняет надёжную оценку покупки, реальные остатки и историю.',
+        ExpansionTile(
+          title: const Text('Как устроен прогноз'),
+          children: const [
+            Text(
+              'В один день: сначала поступления, затем повседневный план и обязательства. Задержанные поступления не зачисляются до уточнения даты. Резервы освобождаются при прогнозной оплате один раз. Горизонт ограничен годом.',
+            ),
+            Text(
+              'Премия в ожиданиях ещё не получена. Оптимистичный прогноз не меняет надёжную оценку покупки, реальные остатки и историю.',
+            ),
+          ],
         ),
         for (final e in comparisons.entries)
-          Text(
-            '${forecastScenarios[e.key]}: остаток ${e.value.days.last.balance == null ? 'неизвестен' : rub(e.value.days.last.balance!)}; '
-            '${e.value.firstGap == null ? 'разрыв не найден в известных данных' : 'нехватка ${e.value.firstGap!.date} · ${rub(-e.value.firstGap!.available!)}'}; '
-            'разница к сценарию без премий ${e.value.days.last.balance == null || comparisons['none']!.days.last.balance == null ? 'неизвестна' : rub(e.value.days.last.balance! - comparisons['none']!.days.last.balance!)}',
+          DetailRow(
+            icon: Icons.bar_chart_outlined,
+            title: forecastScenarios[e.key]!,
+            value: e.value.days.last.balance == null
+                ? 'Неизвестно'
+                : dashboardMoney(e.value.days.last.balance!),
+            details:
+                '${e.value.firstGap == null ? 'Разрыв не найден в известных данных' : 'Нехватка ${budgetDate(e.value.firstGap!.date)} · ${dashboardMoney(-e.value.firstGap!.available!)}'}\n'
+                'Разница к сценарию без премий: ${e.value.days.last.balance == null || comparisons['none']!.days.last.balance == null ? 'неизвестна' : dashboardMoney(e.value.days.last.balance! - comparisons['none']!.days.last.balance!)}',
           ),
         if (widget.purchaseCost > 0 &&
             comparisons['all'] != null &&
@@ -99,27 +115,50 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
                       ) >=
                       0,
             ))
-          const Text(
-            'Часть прогноза покупки зависит от неподтверждённой премии: ориентируйтесь на подтверждённый сценарий.',
+          const StatusNotice(
             key: Key('bonus-dependency'),
+            title: 'Покупка зависит от неподтверждённой премии',
+            message: 'Ориентируйтесь на подтверждённый сценарий.',
+            warning: true,
           ),
-        if (error != null) Text(error),
+        if (error != null)
+          StatusNotice(
+            title: 'Не удалось построить прогноз',
+            message: error,
+            warning: true,
+          ),
         if (forecast != null) ...[
-          const Text(
-            'Включённые ожидания (учитывается только неполученный остаток):',
-          ),
-          for (final item in forecast.incomes)
-            Text(
-              '${item.data['date']} · ${rub(widget.budget.expectedDifference(item.entity))} · ${incomeTargets[item.data['target']] ?? 'другое поступление'} · ${item.data['confirmed'] == false ? 'оценка' : 'подтверждено, ещё не получено'}',
-            ),
-          for (final p in forecast.problems) Text(p),
           Text(
-            gap == null
-                ? 'Кассовый разрыв в известных данных не найден'
-                : 'Первый кассовый разрыв ${gap.date}: ${rub(-gap.available!)}',
-            key: const Key('cash-gap'),
+            'Включённые ожидания — только неполученный остаток',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-          if (gap != null) Text(gap.reasons.join('\n')),
+          if (forecast.incomes.isEmpty)
+            Text(
+              'В этом сценарии поступлений нет',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          for (final item in forecast.incomes)
+            DetailRow(
+              icon: Icons.south_west,
+              title: budgetDate(item.data['date'] as String),
+              value: dashboardMoney(
+                widget.budget.expectedDifference(item.entity),
+              ),
+              details:
+                  '${incomeTargets[item.data['target']] ?? 'Другое поступление'} · ${item.data['confirmed'] == false ? 'оценка' : 'подтверждено, ещё не получено'}',
+            ),
+          for (final p in forecast.problems)
+            StatusNotice(title: p, warning: true),
+          StatusNotice(
+            key: const Key('cash-gap'),
+            title: gap == null
+                ? 'Кассовый разрыв в известных данных не найден'
+                : 'Первый кассовый разрыв ${budgetDate(gap.date)}',
+            message: gap == null
+                ? null
+                : '${dashboardMoney(-gap.available!)}\n${gap.reasons.join('\n')}',
+            warning: gap != null,
+          ),
           TextButton(
             onPressed: () => setState(() => expanded = !expanded),
             child: Text(
@@ -127,14 +166,16 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
             ),
           ),
           if (expanded)
-            for (final d in forecast.days)
-              ListTile(
-                title: Text(
-                  '${d.date} · прогноз ${d.balance == null ? 'неизвестен' : rub(d.balance!)} · доступно ${d.available == null ? 'неизвестно' : rub(d.available!)}',
-                ),
-                subtitle: Text(
-                  'Поступит ${rub(d.incoming)} · расходы ${rub(d.outgoing)}\n${d.reasons.join('\n')}',
-                ),
+            for (final day in forecast.days)
+              DetailRow(
+                key: ValueKey('cash-day:${day.date}'),
+                icon: Icons.event_outlined,
+                title: budgetDate(day.date),
+                value: day.balance == null
+                    ? 'Неизвестно'
+                    : dashboardMoney(day.balance!),
+                details:
+                    'Доступно ${day.available == null ? 'неизвестно' : dashboardMoney(day.available!)}\nПоступит ${dashboardMoney(day.incoming)} · расходы ${dashboardMoney(day.outgoing)}\n${day.reasons.join('\n')}',
               ),
         ],
       ],

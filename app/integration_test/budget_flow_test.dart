@@ -11,7 +11,7 @@ import 'package:poluchka_app/reminders.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   testWidgets(
-    'два устройства: почта, автономный ввод, перезапуск, синхронизация и конфликт',
+    'два устройства: Telegram, автономный ввод, перезапуск, синхронизация и конфликт',
     (tester) async {
       final base = await getApplicationSupportDirectory();
       final dir = await Directory(
@@ -23,23 +23,37 @@ void main() {
           ? 'http://10.0.2.2:18080'
           : 'http://127.0.0.1:18080';
       final api = Api(Uri.parse(server));
-      final email = 'flutter-${newId()}@example.com';
+      final telegramId = DateTime.now().millisecondsSinceEpoch;
+      Future<void> openSection(String label) async {
+        if (['Счета', 'Настройки', 'Проверить покупку'].contains(label)) {
+          await tester.tap(find.byTooltip('Профиль и настройки'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
       Future<void> login(Repository repo) async {
         await repo.directory.create(recursive: true);
         await tester.pumpWidget(PoluchkaApp(repository: repo));
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const Key('server')), server);
-        await tester.enterText(find.byKey(const Key('email')), email);
-        await tester.tap(find.text('Получить код'));
-        await tester.pumpAndSettle();
-        final mail = await api.post('/test-mail', {'email': email});
+        final mail = await api.post('/test-telegram-code', {
+          'telegramId': telegramId,
+        });
         await tester.enterText(
           find.byKey(const Key('code')),
           mail['code'] as String,
         );
+        await tester.scrollUntilVisible(
+          find.text('Войти'),
+          120,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(find.text('Войти'));
         await tester.pumpAndSettle();
-        expect(find.text('Добавить счёт'), findsOneWidget);
+        expect(find.byKey(const Key('spending-capacity')), findsOneWidget);
       }
 
       await login(a);
@@ -54,6 +68,7 @@ void main() {
       await tester.pumpAndSettle();
       await login(c);
       expect(c.budget.total, 100001);
+      await openSection('Счета');
       await api.post('/test-network', {'offline': true});
       await tester.tap(find.text('Добавить счёт'));
       await tester.pumpAndSettle();
@@ -71,14 +86,21 @@ void main() {
       await tester.enterText(find.byKey(const Key('category')), 'Еда');
       await tester.tap(find.text('Сохранить'));
       await tester.pumpAndSettle();
-      expect(find.text('Всего 900,00 ₽'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('total')),
+          matching: find.text('900 ₽'),
+        ),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
       final restarted = Repository(c.directory);
       await restarted.load();
       await tester.pumpWidget(PoluchkaApp(repository: restarted));
       await tester.pumpAndSettle();
-      expect(find.text('Всего 900,00 ₽'), findsOneWidget);
+      expect(find.text('На счетах 900 ₽'), findsOneWidget);
+      await openSection('Счета');
 
       expect(restarted.budget.records('account').length, 2);
       await tester.tap(find.text('Перевести между счетами'));
@@ -109,8 +131,7 @@ void main() {
       await restarted.sync();
       await a.sync();
       expect(a.budget.heads[id]!.length, 2);
-      await tester.tap(find.text('Настройки'));
-      await tester.pumpAndSettle();
+      await openSection('Настройки');
       await tester.ensureVisible(find.text('Выбрать').first);
       await tester.tap(find.text('Выбрать').first);
       await tester.pumpAndSettle();
@@ -161,7 +182,9 @@ void main() {
         'amount': '500',
         'deadline': dateKey(DateTime.now().add(const Duration(days: 90))),
       });
-      final goalTile = find.textContaining('Поездка:');
+      final goalTile = find.byKey(
+        ValueKey('goal:${restarted.budget.records('goal').single.entity}'),
+      );
       await tester.ensureVisible(goalTile);
       await tester.tap(goalTile);
       await tester.pumpAndSettle();
@@ -185,7 +208,7 @@ void main() {
             .length,
         1,
       );
-      await tap('Покупка');
+      await openSection('Проверить покупку');
       await tester.enterText(find.byKey(const Key('purchase-amount')), '100');
       await tester.enterText(
         find.byKey(const Key('purchase-category')),
@@ -204,14 +227,14 @@ void main() {
       await tap('Обзор');
       await tap('Всё внесено на сегодня');
       await tap('Завершить обзор');
-      await tap('Счета');
+      await openSection('Счета');
       await tap('Обзор');
       expect(restarted.budget.records('review').length, 1);
       expect(
         find.textContaining('обзоров 1, пополнений целей 1'),
         findsOneWidget,
       );
-      await tap('Настройки');
+      await openSection('Настройки');
       await tester.tap(find.text('Анимации'));
       await tester.pumpAndSettle();
       expect(restarted.budget.preferences['animations'], false);

@@ -4,8 +4,13 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'budget.dart';
+import 'design_system.dart';
+import 'kopi_mascot.dart';
+import 'dashboard.dart';
+import 'budget_views.dart';
 import 'repository.dart';
 import 'reminders.dart';
 import 'receipt_dialog.dart';
@@ -25,9 +30,15 @@ const operationLabels = {
   'reimbursement': 'Возмещение',
 };
 
+const localDebugLogin =
+    kDebugMode && bool.fromEnvironment('ENABLE_DEBUG_LOGIN');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final repo = Repository(await getApplicationSupportDirectory());
+  final directory = await getApplicationSupportDirectory();
+  final repo = Repository(
+    kDebugMode ? directory : Directory('${directory.path}/production'),
+  );
   String? error;
   try {
     await repo.load();
@@ -61,10 +72,7 @@ class PoluchkaApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Получка',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff406657)),
-      useMaterial3: true,
-    ),
+    theme: PoluchkaTheme.light,
     home: Home(
       repository: repository,
       initialError: initialError,
@@ -141,68 +149,118 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (!repo.signedIn) return LoginPage(repository: repo, error: status);
       return Scaffold(
         appBar: AppBar(
-          title: const Text('Получка'),
+          title: Text(
+            selected == 0 ? 'Получка' : appDestinations[selected].label,
+          ),
+          leading: mainPages.contains(selected)
+              ? null
+              : IconButton(
+                  tooltip: 'На главную',
+                  onPressed: () => setState(() => selected = 0),
+                  icon: const Icon(Icons.arrow_back),
+                ),
           actions: [
             IconButton(
-              tooltip: 'Синхронизировать',
+              key: const Key('sync-status'),
+              tooltip: syncing ? 'Синхронизация' : status ?? 'Синхронизировать',
               onPressed: syncing ? null : () => sync(),
-              icon: const Icon(Icons.sync),
+              icon: syncing
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      status == 'Синхронизировано'
+                          ? Icons.check_circle_outline
+                          : Icons.sync,
+                      size: 20,
+                    ),
             ),
-            IconButton(
-              tooltip: 'Выйти',
-              onPressed: () async {
-                await repo.logout();
+            PopupMenuButton<int>(
+              tooltip: 'Профиль и настройки',
+              icon: const Icon(Icons.account_circle_outlined),
+              onSelected: (page) async {
+                if (page == -1) {
+                  await repo.logout();
+                } else {
+                  setState(() => selected = page);
+                }
               },
-              icon: const Icon(Icons.logout),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 6, child: Text('Счета')),
+                PopupMenuItem(value: 3, child: Text('Проверить покупку')),
+                PopupMenuItem(value: 5, child: Text('Настройки')),
+                PopupMenuItem(value: -1, child: Text('Выйти')),
+              ],
             ),
           ],
         ),
-        body: Column(
-          children: [
-            if (syncing) const LinearProgressIndicator(),
-            if (status != null)
-              Padding(
-                padding: const EdgeInsets.all(8),
-                child: Text(status!, key: const Key('sync-status')),
-              ),
-            Expanded(
-              child: BudgetPage(
-                repository: repo,
-                page: selected,
-                reminders: widget.reminders,
-              ),
-            ),
-          ],
-        ),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: selected,
-          onDestinationSelected: (i) => setState(() => selected = i),
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.account_balance_wallet),
-              label: 'Счета',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.receipt_long),
-              label: 'История',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.calendar_month),
-              label: 'Планы',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.shopping_bag_outlined),
-              label: 'Покупка',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.favorite_outline),
-              label: 'Обзор',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              label: 'Настройки',
-            ),
-          ],
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 840;
+            return Row(
+              children: [
+                if (wide)
+                  NavigationRail(
+                    extended: constraints.maxWidth >= 1100,
+                    selectedIndex: mainPages.contains(selected)
+                        ? mainPages.indexOf(selected)
+                        : 0,
+                    onDestinationSelected: (i) =>
+                        setState(() => selected = mainPages[i]),
+                    destinations: [
+                      for (final page in mainPages)
+                        NavigationRailDestination(
+                          icon: Icon(appDestinations[page].icon),
+                          label: Text(appDestinations[page].label),
+                        ),
+                    ],
+                  ),
+                Expanded(
+                  child: Column(
+                    children: [
+                      if (status != null && status != 'Синхронизировано')
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 8,
+                          ),
+                          child: Text(
+                            status!,
+                            key: const Key('sync-message'),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      Expanded(
+                        child: BudgetPage(
+                          repository: repo,
+                          page: selected,
+                          onNavigate: (page) => setState(() => selected = page),
+                          reminders: widget.reminders,
+                        ),
+                      ),
+                      if (!wide)
+                        NavigationBar(
+                          selectedIndex: mainPages.contains(selected)
+                              ? mainPages.indexOf(selected)
+                              : 0,
+                          onDestinationSelected: (i) =>
+                              setState(() => selected = mainPages[i]),
+                          destinations: [
+                            for (final page in mainPages)
+                              NavigationDestination(
+                                icon: Icon(appDestinations[page].icon),
+                                label: appDestinations[page].label,
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       );
     },
@@ -221,14 +279,16 @@ class _LoginPageState extends State<LoginPage> {
   final server = TextEditingController(
     text: const String.fromEnvironment(
       'API_URL',
-      defaultValue: 'http://127.0.0.1:8080',
+      defaultValue: kDebugMode
+          ? 'http://127.0.0.1:8080'
+          : 'https://poluchka.soyjanks.online',
     ),
   );
   final email = TextEditingController(
-        text: kDebugMode ? 'debug@poluchka.local' : '',
+        text: localDebugLogin ? 'debug@poluchka.local' : '',
       ),
       code = TextEditingController();
-  bool sent = false, busy = false;
+  bool busy = false;
   String? message;
   @override
   void dispose() {
@@ -238,28 +298,16 @@ class _LoginPageState extends State<LoginPage> {
     super.dispose();
   }
 
-  Future<void> submit(bool verify, {bool debug = false}) async {
+  Future<void> submit({bool debug = false}) async {
     setState(() => busy = true);
     try {
-      if (verify) {
-        await widget.repository.login(
-          server.text.trim(),
-          email.text.trim(),
-          code.text.trim(),
-          debug: debug,
-        );
-      } else {
-        await widget.repository.requestCode(
-          server.text.trim(),
-          email.text.trim(),
-        );
-        if (mounted) {
-          setState(() {
-            sent = true;
-            message = 'Код отправлен. Проверьте почту';
-          });
-        }
-      }
+      await widget.repository.login(
+        server.text.trim(),
+        debug ? email.text.trim() : '',
+        code.text.trim(),
+        debug: debug,
+        telegram: !debug,
+      );
     } catch (e) {
       if (mounted) setState(() => message = e.toString());
     } finally {
@@ -276,44 +324,65 @@ class _LoginPageState extends State<LoginPage> {
           shrinkWrap: true,
           padding: const EdgeInsets.all(24),
           children: [
+            const AppMark(),
+            const SizedBox(height: 24),
             Text('Получка', style: Theme.of(context).textTheme.headlineLarge),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             const Text(
               'Личный бюджет. Ваши данные доступны без интернета после первого входа.',
             ),
+            const SizedBox(height: 28),
             TextField(
               key: const Key('server'),
               controller: server,
               enabled: !busy,
               decoration: const InputDecoration(labelText: 'Сервер'),
             ),
+            const SizedBox(height: 16),
+            const Text(
+              'Откройте VPN-бота в Telegram и выберите «Получка». '
+              'При первом входе владелец одобрит доступ. '
+              'Вставьте одноразовый код из личного сообщения бота.',
+            ),
+            const SizedBox(height: 8),
+            const SelectableText(
+              'https://t.me/focused_villani_bot?start=poluchka',
+            ),
+            TextButton.icon(
+              onPressed: () => Clipboard.setData(
+                const ClipboardData(
+                  text: 'https://t.me/focused_villani_bot?start=poluchka',
+                ),
+              ),
+              icon: const Icon(Icons.copy_outlined),
+              label: const Text('Скопировать ссылку на бота'),
+            ),
+            const SizedBox(height: 16),
             TextField(
-              key: const Key('email'),
-              controller: email,
+              key: const Key('code'),
+              controller: code,
               enabled: !busy,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'Почта'),
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(labelText: 'Код из Telegram'),
             ),
+            const SizedBox(height: 16),
             FilledButton(
-              onPressed: busy ? null : () => submit(false),
-              child: const Text('Получить код'),
+              onPressed: busy ? null : () => submit(),
+              child: const Text('Войти'),
             ),
-            if (kDebugMode)
-              OutlinedButton(
-                onPressed: busy ? null : () => submit(true, debug: true),
-                child: const Text('Войти без кода (debug)'),
-              ),
-            if (sent) ...[
+            if (localDebugLogin) ...[
               TextField(
-                key: const Key('code'),
-                controller: code,
+                key: const Key('email'),
+                controller: email,
                 enabled: !busy,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'Код из письма'),
+                decoration: const InputDecoration(
+                  labelText: 'Локальный debug-профиль',
+                ),
               ),
-              FilledButton(
-                onPressed: busy ? null : () => submit(true),
-                child: const Text('Войти'),
+              OutlinedButton(
+                onPressed: busy ? null : () => submit(debug: true),
+                child: const Text('Войти без кода (debug)'),
               ),
             ],
             if (busy) const LinearProgressIndicator(),
@@ -328,11 +397,13 @@ class _LoginPageState extends State<LoginPage> {
 class BudgetPage extends StatefulWidget {
   final Repository repository;
   final int page;
+  final ValueChanged<int>? onNavigate;
   final Reminders? reminders;
   const BudgetPage({
     super.key,
     required this.repository,
     required this.page,
+    this.onNavigate,
     this.reminders,
   });
   @override
@@ -359,15 +430,53 @@ class _BudgetPageState extends State<BudgetPage> {
         : accounts.keys.firstOrNull ?? '';
   }
 
+  Future<void> selectMonth() => edit(
+    context,
+    'Выбрать месяц',
+    [FieldSpec('month', 'ГГГГ-ММ', value: month)],
+    (v) async {
+      parseDate('${v['month']}-01');
+      setState(() => month = v['month']!);
+    },
+  );
+
+  void openPage(int page) {
+    if (widget.onNavigate != null) {
+      widget.onNavigate!(page);
+    } else {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: Text(appDestinations[page].label)),
+            body: ListenableBuilder(
+              listenable: repo,
+              builder: (_, _) => BudgetPage(
+                repository: repo,
+                page: page,
+                reminders: widget.reminders,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> account() => edit(
     context,
     'Новый счёт',
     const [
-      FieldSpec('name', 'Название'),
-      FieldSpec('opening', 'Начальный остаток, RUB', value: '0', numeric: true),
+      FieldSpec('name', 'Название счёта'),
+      FieldSpec(
+        'opening',
+        'Начальный остаток, ₽',
+        value: '0',
+        numeric: true,
+        prominent: true,
+      ),
       FieldSpec(
         'kind',
-        'Тип',
+        'Тип счёта',
         value: 'account',
         choices: {'account': 'Денежный счёт', 'cash': 'Наличные'},
       ),
@@ -375,6 +484,8 @@ class _BudgetPageState extends State<BudgetPage> {
     (v) => repo.change((b) {
       b.account(v['name']!, money(v['opening']!), cash: v['kind'] == 'cash');
     }),
+    icon: Icons.account_balance_wallet_outlined,
+    description: 'Карта, накопительный счёт или наличные.',
   );
   Future<void> operation([Revision? op, String type = 'expense']) {
     final d = op?.data ?? <String, dynamic>{};
@@ -385,7 +496,7 @@ class _BudgetPageState extends State<BudgetPage> {
         'Сначала создайте счёт',
         const [],
         (_) => Future.error(
-          const FormatException('Добавьте счёт на вкладке «Счета»'),
+          const FormatException('Добавьте счёт в разделе «Счета»'),
         ),
       );
     }
@@ -417,16 +528,22 @@ class _BudgetPageState extends State<BudgetPage> {
                 'Операция'
           : type == 'adjustment'
           ? 'Уточнить сверку ${rub(d['amount'] as int)} от ${d['date']}'
-          : 'Изменить операцию',
+          : {
+                  'expense': 'Изменить расход',
+                  'income': 'Изменить доход',
+                  'transfer': 'Изменить перевод',
+                }[type] ??
+                'Изменить операцию',
       [
         if (type != 'adjustment')
           FieldSpec(
             'amount',
-            'Сумма, RUB',
+            'Сумма, ₽',
             value: d['amount'] == null
                 ? ''
                 : (d['amount'] as int).abs().toStringAsFixedKopecks(),
             numeric: true,
+            prominent: true,
           ),
         FieldSpec(
           'category',
@@ -505,6 +622,18 @@ class _BudgetPageState extends State<BudgetPage> {
           );
         }
       }),
+      icon: switch (type) {
+        'expense' => Icons.shopping_bag_outlined,
+        'income' => Icons.south_west,
+        'transfer' => Icons.swap_horiz,
+        _ => Icons.fact_check_outlined,
+      },
+      description: switch (type) {
+        'expense' => 'Укажите сумму, категорию и счёт списания.',
+        'income' => 'Запишите фактически полученные деньги.',
+        'transfer' => 'Укажите сумму и счета перевода.',
+        _ => 'Уточните категорию и пояснение к сверке.',
+      },
     );
   }
 
@@ -707,9 +836,10 @@ class _BudgetPageState extends State<BudgetPage> {
     [
       FieldSpec(
         'actual',
-        'Фактический остаток, RUB',
+        'Фактический остаток, ₽',
         value: b.balance(account.entity).toStringAsFixedKopecks(),
         numeric: true,
+        prominent: true,
       ),
       FieldSpec('date', 'Дата', value: today),
       const FieldSpec('note', 'Пояснение'),
@@ -722,6 +852,8 @@ class _BudgetPageState extends State<BudgetPage> {
         note: v['note']!,
       );
     }),
+    icon: Icons.fact_check_outlined,
+    description: 'Укажите текущий остаток и дату сверки.',
   );
   Future<void> export() async {
     try {
@@ -796,357 +928,343 @@ class _BudgetPageState extends State<BudgetPage> {
               ).isAfter(weekStart.subtract(const Duration(days: 1))) &&
               !parseDate(o.data['date'] as String).isAfter(now),
         );
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 900),
-        child: ListView(
-          key: ValueKey(widget.page),
-          padding: const EdgeInsets.all(20),
-          children: [
-            for (final issue in b.receiptProblems) Text(issue),
-            if (widget.page == 0) ...[
-              Text(
-                'Всего ${rub(b.total)}',
-                key: const Key('total'),
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-              Text(
-                'Резервы ${rub(b.reserved(now))} · свободно ${rub(b.total - b.reserved(now))}',
-              ),
-              BufferPanel(repository: repo),
-              for (final a in b.records('account'))
-                ListTile(
-                  title: Text(a.data['name'] as String),
-                  subtitle: Text(
-                    a.data['cash'] == true ? 'Наличные' : 'Денежный счёт',
-                  ),
-                  trailing: Text(rub(b.balance(a.entity))),
-                  onTap: () => reconcile(a),
+    if (widget.page == 0) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final desktop =
+              constraints.maxWidth - 2 * AppSpace.page >= dashboardBreakpoint;
+          return Column(
+            children: [
+              Expanded(
+                child: AppPage(
+                  children: [
+                    BudgetDashboard(
+                      budget: b,
+                      now: now,
+                      month: month,
+                      onMonth: (value) => setState(() => month = value),
+                      onNavigate: openPage,
+                      onOperation: operation,
+                      onAccount: account,
+                      onExpense: () => b.records('account').isEmpty
+                          ? account()
+                          : operation(),
+                      operationLabels: operationLabels,
+                    ),
+                  ],
                 ),
-              FilledButton(
-                onPressed: account,
-                child: const Text('Добавить счёт'),
               ),
-              FilledButton(
-                onPressed: () => operation(),
-                child: const Text('Записать расход'),
-              ),
-              OutlinedButton(
-                onPressed: () => operation(null, 'income'),
-                child: const Text('Записать доход'),
-              ),
-              OutlinedButton(
-                onPressed: () => operation(null, 'transfer'),
-                child: const Text('Перевести между счетами'),
-              ),
-              for (final type in receiptTypes)
-                OutlinedButton(
-                  onPressed: () => operation(null, type),
-                  child: Text(
-                    type == 'refund'
-                        ? 'Записать возврат'
-                        : 'Записать возмещение',
-                  ),
-                ),
-              const Text('Недавние категории'),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final category
-                      in b
-                          .records('operation')
-                          .reversed
-                          .map((e) => e.data['category'] as String)
-                          .where((e) => e.isNotEmpty)
-                          .toSet()
-                          .take(8))
-                    Chip(label: Text(category)),
-                ],
-              ),
-              if (b.total - b.reserved(now) < 0)
-                const Text(
-                  'В плане есть дефицит. Можно проверить остатки и изменить план.',
-                ),
-            ],
-            if (widget.page == 1) ...[
-              TextButton(
-                onPressed: () => edit(
-                  context,
-                  'Выбрать месяц',
-                  [FieldSpec('month', 'ГГГГ-ММ', value: month)],
-                  (v) async {
-                    parseDate('${v['month']}-01');
-                    setState(() => month = v['month']!);
-                  },
-                ),
-                child: Text('Месяц $month'),
-              ),
-              Text(
-                'Расходы ${rub(b.expenses(month))} · Доходы ${rub(b.income(month))}',
-              ),
-              Text(
-                'Возвраты ${rub(b.receiptTotal(month, 'refund'))} · Возмещения ${rub(b.receiptTotal(month, 'reimbursement'))}',
-              ),
-              for (final op in operations)
-                ListTile(
-                  title: Text(
-                    '${op.data['cancelled'] == true ? 'Отменено · ' : ''}${operationLabels[op.data['type']] ?? 'Операция'} · ${rub(op.data['amount'] as int)} · ${op.data['category']}',
-                  ),
-                  subtitle: Text(
-                    '${op.data['date']} · ${accounts[op.data['account']]}${op.data['to'] == null ? '' : ' → ${accounts[op.data['to']]}'}\n${op.data['note']}'
-                    '${op.data['type'] == 'expense' ? '\nВозвращено/возмещено ${rub(b.credited(op.entity))}' : ''}'
-                    '${(op.data['allocations'] as Map? ?? {}).entries.map((entry) => '\n${b.record(entry.key as String).data['date']} · ${b.record(entry.key as String).data['category']} · ${rub(entry.value as int)}').join()}',
-                  ),
-                  onTap:
-                      op.data['type'] == 'adjustment' &&
-                          (op.data['amount'] as int) >= 0
-                      ? null
-                      : () => operation(op),
-                ),
-              if (operations.isEmpty)
-                const Text('В этом месяце операций пока нет'),
-            ],
-            if (widget.page == 2) ...[
-              Text(
-                'Месячный бюджет $month',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              if (b.monthPlan(month) != null) ...[
-                Text(
-                  'План ${rub(b.monthPlan(month)!.data['total'] as int)} · остаток ${rub(b.remaining(month))}',
-                ),
-                for (final limit in b.limits(month).entries)
-                  Text(
-                    '${limit.key}: ${rub(limit.value)}, остаток ${rub(b.remaining(month, limit.key))}',
-                  ),
-              ],
-              FilledButton(
-                onPressed: plan,
-                child: const Text('Настроить месячный план'),
-              ),
-              const Divider(),
-              const Text('Ожидаемые доходы — деньги ещё не поступили'),
-              for (final item in b.expectations)
-                ListTile(
-                  title: Text(
-                    '${item.data['date']} · ${rub(item.data['amount'] as int)}',
-                  ),
-                  subtitle: Text(
-                    '${item.data['confirmed'] == false ? 'Предварительно · ' : ''}${b.expectedStatus(item, now)}${item.data['manual'] == true ? ' · ручная правка' : ''}\n'
-                    'Получено ${rub(b.received(item.entity))} · '
-                    '${b.expectedDifference(item.entity) < 0 ? 'переплата' : 'недополучено'} '
-                    '${rub(b.expectedDifference(item.entity).abs())}'
-                    '${b.receivedIncomes(item.entity).map((op) => '\n${op.data['date']} · ${rub(op.data['amount'] as int)} · ${accounts[op.data['account']]}').join()}',
-                  ),
-                  onTap: () => expected(item),
-                  trailing: item.data['calculation'] == null
-                      ? null
-                      : TextButton(
-                          onPressed: () => showDialog<void>(
-                            context: context,
-                            builder: (_) => AlertDialog(
-                              title: const Text('Основание расчёта'),
-                              content: SingleChildScrollView(
-                                child: Text(item.data['calculation'] as String),
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () => Navigator.pop(context),
-                                  child: const Text('Закрыть'),
-                                ),
-                              ],
-                            ),
-                          ),
-                          child: const Text('Расчёт'),
+              if (!desktop)
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () => b.records('account').isEmpty
+                              ? account()
+                              : operation(),
+                          icon: const Icon(Icons.add),
+                          label: const Text('Записать расход'),
                         ),
-                ),
-              OutlinedButton(
-                onPressed: expected,
-                child: const Text('Добавить ожидаемый доход'),
-              ),
-              const Divider(),
-              const Text('Обязательные платежи'),
-              for (final item in payments) ...[
-                ListTile(
-                  title: Text(
-                    '${item['name']} · ${rub(item['amount'] as int)}',
-                  ),
-                  subtitle: Text(
-                    '${item['date']} · '
-                    '${item['yearly'] == true
-                        ? 'Ежегодно'
-                        : item['monthly'] == true
-                        ? 'Ежемесячно'
-                        : 'Один раз'}'
-                    '${item['goal'] == null ? '' : '\nРезерв ${rub(item['funded'] as int)} · не хватает ${rub(item['missing'] as int)}\nРекомендация ${rub(item['recommended'] as int)} в месяц · ${b.record(item['goal'] as String).data['name']}'}',
-                  ),
-                  onTap: () => pay(item, change: true),
-                  trailing: TextButton(
-                    onPressed: () => pay(item),
-                    child: const Text('Оплатить'),
+                      ),
+                    ),
                   ),
                 ),
-                if (item['goal'] != null)
-                  TextButton(
-                    onPressed: () =>
-                        contribute(b.record(item['goal'] as String)),
-                    child: const Text('Зарезервировать на платёж'),
-                  ),
-              ],
-              OutlinedButton(
-                onPressed: payment,
-                child: const Text('Добавить платёж'),
-              ),
-              const Divider(),
-              const Text('Цели накоплений'),
-              for (final item in b.records('goal'))
-                ListTile(
-                  title: Text(
-                    '${item.data['name']}: ${rub(b.saved(item.entity))} / ${rub(item.data['target'] as int)}',
-                  ),
-                  subtitle: Text(
-                    item.data['deadline'] == null
-                        ? 'Без срока'
-                        : 'До ${item.data['deadline']}, рекомендация ${rub(b.recommended(item.entity, now))} в месяц',
-                  ),
-                  onTap: () => contribute(item),
-                ),
-              OutlinedButton(
-                onPressed: goal,
-                child: const Text('Добавить цель'),
-              ),
-              const Divider(),
-              ExpansionTile(
-                title: const Text('Настроить расчёт доходов'),
+            ],
+          );
+        },
+      );
+    }
+    if (widget.page == 1 || widget.page == 2) {
+      return AppPage(
+        key: ValueKey(widget.page),
+        children: [
+          PageHeading(
+            title: appDestinations[widget.page].title,
+            subtitle: appDestinations[widget.page].subtitle,
+          ),
+          for (final issue in b.receiptProblems) Text(issue),
+          if (widget.page == 1)
+            HistoryView(
+              budget: b,
+              month: month,
+              operations: operations,
+              labels: operationLabels,
+              onMonth: selectMonth,
+              onOperation: operation,
+            )
+          else
+            PlanView(
+              budget: b,
+              now: now,
+              month: month,
+              payments: payments,
+              onMonth: selectMonth,
+              onPlan: plan,
+              onExpected: expected,
+              onPayment: payment,
+              onGoal: goal,
+              onEditExpected: expected,
+              onContribute: contribute,
+              onPay: (item, change) => pay(item, change: change),
+              incomeSettings: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 24,
                 children: [
                   IncomePanel(repository: repo),
                   EventExpensesPanel(repository: repo),
                   CashFlowPanel(budget: b),
                 ],
               ),
-            ],
-            if (widget.page == 3) PurchasePanel(repository: repo),
-            if (widget.page == 4) ...[
-              Companion(budget: b),
-              Text(
-                'Обзор недели с ${dateKey(weekStart)}',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              for (final op in weekOps)
-                ListTile(
-                  title: Text(
-                    '${op.data['category']} · ${rub(op.data['amount'] as int)}',
-                  ),
-                  subtitle: Text('${op.data['date']} · ${op.data['note']}'),
-                  onTap: () => operation(op),
-                ),
-              Text(
-                'Расходы месяца ${rub(b.expenses(month))}${b.monthPlan(month) == null ? ' · задайте месячный план' : ' · остаток ${rub(b.remaining(month))}'}',
-              ),
-              Text('Подтверждено: ${b.freshDate ?? 'пока нет'}'),
-              OutlinedButton(
-                onPressed: () => repo.change((b) => b.confirmFresh(now)),
-                child: const Text('Всё внесено на сегодня'),
-              ),
-              OutlinedButton(
-                onPressed: plan,
-                child: const Text('Изменить план'),
-              ),
-              FilledButton(
-                onPressed: () => repo.change((b) => b.completeReview(now)),
-                child: const Text('Завершить обзор'),
-              ),
-              for (final review in b.records('review'))
-                Text(
-                  'Обзор ${review.data['week']} завершён ${review.data['completed']}',
-                ),
-            ],
-            if (widget.page == 5) ...[
-              SwitchListTile(
-                title: const Text('Анимации'),
-                value: b.preferences['animations'] != false,
-                onChanged: (v) =>
-                    repo.change((b) => b.settings({'animations': v})),
-              ),
-              FilledButton(
-                onPressed: export,
-                child: const Text('Выгрузить мои данные'),
-              ),
-              Text(
-                'Последняя синхронизация: ${repo.syncedAt ?? 'ещё не было'}',
-              ),
-              if (widget.reminders != null) ...[
-                for (final setting in {
-                  'evening': 'Вечернее напоминание',
-                  'weekly': 'Еженедельный обзор',
-                  'payments': 'Напоминания о платежах',
-                }.entries)
-                  SwitchListTile(
-                    title: Text(setting.value),
-                    value: b.preferences[setting.key] == true,
-                    onChanged: (enabled) async {
-                      final allowed =
-                          !enabled ||
-                          await widget.reminders!.requestPermission();
-                      if (!context.mounted) return;
-                      if (!allowed) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Уведомления отключены в системных настройках',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-                      await repo.change(
-                        (b) => b.settings({setting.key: enabled}),
-                      );
-                    },
-                  ),
-                TextButton(
-                  onPressed: () async {
-                    final picked = await showTimePicker(
-                      context: context,
-                      initialTime: TimeOfDay(
-                        hour: b.preferences['hour'] as int? ?? 20,
-                        minute: b.preferences['minute'] as int? ?? 0,
-                      ),
-                    );
-                    if (picked != null) {
-                      await repo.change(
-                        (b) => b.settings({
-                          'hour': picked.hour,
-                          'minute': picked.minute,
-                        }),
-                      );
-                    }
-                  },
-                  child: Text(
-                    'Время напоминаний: ${b.preferences['hour'] ?? 20}:${(b.preferences['minute'] as int? ?? 0).toString().padLeft(2, '0')}',
-                  ),
-                ),
-                if (widget.reminders!.error != null)
-                  Text('Планировщик: ${widget.reminders!.error}'),
-              ],
-              const Text('Конфликты изменений'),
-              for (final group in b.heads.values.where(
-                (v) => v.length > 1,
-              )) ...[
-                const Text('Выберите подходящую версию'),
-                for (final version in group)
-                  ConflictOption(
-                    version: version,
-                    budget: b,
-                    onChoose: () => repo.change(
-                      (b) => b.resolve(version.entity, version.id),
+            ),
+        ],
+      );
+    }
+    if (widget.page == 5) {
+      return AppPage(
+        key: const ValueKey(5),
+        children: [
+          PageHeading(
+            title: appDestinations[5].title,
+            subtitle: appDestinations[5].subtitle,
+          ),
+          AdaptiveColumns(
+            primary: Column(
+              key: const Key('settings-preferences'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 28,
+              children: [
+                ContentSection(
+                  title: 'Внешний вид',
+                  icon: Icons.palette_outlined,
+                  children: [
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Анимации'),
+                      subtitle: const Text('Плавные движения персонажа'),
+                      value: b.preferences['animations'] != false,
+                      onChanged: (v) =>
+                          repo.change((b) => b.settings({'animations': v})),
                     ),
-                  ),
+                  ],
+                ),
+                ContentSection(
+                  title: 'Напоминания',
+                  icon: Icons.notifications_outlined,
+                  children: [
+                    if (widget.reminders == null)
+                      Text(
+                        'Напоминания недоступны в этом сеансе',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      )
+                    else ...[
+                      for (final setting in {
+                        'evening': 'Вечернее напоминание',
+                        'weekly': 'Еженедельный обзор',
+                        'payments': 'Напоминания о платежах',
+                      }.entries)
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(setting.value),
+                          value: b.preferences[setting.key] == true,
+                          onChanged: (enabled) async {
+                            final allowed =
+                                !enabled ||
+                                await widget.reminders!.requestPermission();
+                            if (!context.mounted) return;
+                            if (!allowed) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Уведомления отключены в системных настройках',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            await repo.change(
+                              (b) => b.settings({setting.key: enabled}),
+                            );
+                          },
+                        ),
+                      TextButton(
+                        onPressed: () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: TimeOfDay(
+                              hour: b.preferences['hour'] as int? ?? 20,
+                              minute: b.preferences['minute'] as int? ?? 0,
+                            ),
+                          );
+                          if (picked != null) {
+                            await repo.change(
+                              (b) => b.settings({
+                                'hour': picked.hour,
+                                'minute': picked.minute,
+                              }),
+                            );
+                          }
+                        },
+                        child: Text(
+                          'Время напоминаний: ${b.preferences['hour'] ?? 20}:${(b.preferences['minute'] as int? ?? 0).toString().padLeft(2, '0')}',
+                        ),
+                      ),
+                      if (widget.reminders!.error != null)
+                        Text('Планировщик: ${widget.reminders!.error}'),
+                    ],
+                  ],
+                ),
               ],
-            ],
-          ],
+            ),
+            secondary: Column(
+              key: const Key('settings-data'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 28,
+              children: [
+                ContentSection(
+                  title: 'Данные и синхронизация',
+                  icon: Icons.cloud_done_outlined,
+                  children: [
+                    DetailRow(
+                      icon: Icons.sync,
+                      title: 'Последняя синхронизация',
+                      value: '',
+                      details: syncLabel(repo.syncedAt),
+                    ),
+                    Text(
+                      'Счетов: ${b.records('account').length} · операций: ${b.records('operation', includeCancelled: true).length}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: export,
+                      icon: const Icon(Icons.file_download_outlined, size: 18),
+                      label: const Text('Выгрузить мои данные'),
+                    ),
+                  ],
+                ),
+                ContentSection(
+                  title: 'Конфликты изменений',
+                  icon: Icons.verified_outlined,
+                  children: [
+                    if (b.conflicts.isEmpty)
+                      Text(
+                        'Всё в порядке — конфликтов нет',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    for (final group in b.heads.values.where(
+                      (v) => v.length > 1,
+                    )) ...[
+                      const Text('Выберите подходящую версию'),
+                      for (final version in group)
+                        ConflictOption(
+                          version: version,
+                          budget: b,
+                          onChoose: () => repo.change(
+                            (b) => b.resolve(version.entity, version.id),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    return AppPage(
+      key: ValueKey(widget.page),
+      children: [
+        PageHeading(
+          title: appDestinations[widget.page].title,
+          subtitle: appDestinations[widget.page].subtitle,
         ),
-      ),
+        for (final issue in b.receiptProblems) Text(issue),
+        if (widget.page == 6)
+          AccountsView(
+            budget: b,
+            now: now,
+            onAccount: account,
+            onReconcile: reconcile,
+            buffer: BufferPanel(repository: repo),
+            operations: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: () => operation(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Записать расход'),
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    TextButton.icon(
+                      onPressed: () => operation(null, 'income'),
+                      icon: const Icon(Icons.south_west, size: 18),
+                      label: const Text('Записать доход'),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => operation(null, 'transfer'),
+                      icon: const Icon(Icons.swap_horiz, size: 18),
+                      label: const Text('Перевести между счетами'),
+                    ),
+                    for (final type in receiptTypes)
+                      TextButton.icon(
+                        onPressed: () => operation(null, type),
+                        icon: const Icon(Icons.undo, size: 18),
+                        label: Text(
+                          type == 'refund'
+                              ? 'Записать возврат'
+                              : 'Записать возмещение',
+                        ),
+                      ),
+                  ],
+                ),
+                if (b
+                    .records('operation')
+                    .any((e) => (e.data['category'] as String).isNotEmpty)) ...[
+                  const SectionHeading('Недавние категории'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final category
+                          in b
+                              .records('operation')
+                              .reversed
+                              .map((e) => e.data['category'] as String)
+                              .where((e) => e.isNotEmpty)
+                              .toSet()
+                              .take(8))
+                        Chip(label: Text(category)),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        if (widget.page == 3) PurchasePanel(repository: repo),
+        if (widget.page == 4)
+          ReviewView(
+            budget: b,
+            now: now,
+            weekStart: weekStart,
+            month: month,
+            operations: weekOps.toList(),
+            labels: operationLabels,
+            companion: Companion(budget: b),
+            onConfirm: () => repo.change((b) => b.confirmFresh(now)),
+            onComplete: () => repo.change((b) => b.completeReview(now)),
+            onPlan: plan,
+            onOperation: operation,
+          ),
+      ],
     );
   }
 }
@@ -1169,6 +1287,11 @@ class _PurchasePanelState extends State<PurchasePanel> {
     super.dispose();
   }
 
+  void resetResult(String _) => setState(() {
+    checked = false;
+    error = null;
+  });
+
   @override
   Widget build(BuildContext context) {
     final b = widget.repository.budget,
@@ -1179,7 +1302,7 @@ class _PurchasePanelState extends State<PurchasePanel> {
       try {
         result = b.purchase(money(amount.text), category.text, now);
       } catch (e) {
-        error = e.toString();
+        error = e is FormatException ? e.message : e.toString();
       }
     }
     final r = result,
@@ -1189,88 +1312,146 @@ class _PurchasePanelState extends State<PurchasePanel> {
                   (b.limits(month).containsKey(category.text)
                       ? b.remaining(month, category.text)
                       : 0);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Могу ли я потратить?',
-          style: Theme.of(context).textTheme.headlineMedium,
-        ),
-        TextField(
-          key: const Key('purchase-amount'),
-          controller: amount,
-          decoration: const InputDecoration(labelText: 'Сумма, RUB'),
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-        ),
-        TextField(
-          key: const Key('purchase-category'),
-          controller: category,
-          decoration: const InputDecoration(labelText: 'Категория'),
-        ),
-        FilledButton(
-          onPressed: () => setState(() {
-            error = null;
-            checked = true;
-          }),
-          child: const Text('Проверить покупку'),
-        ),
-        if (error != null) Text(error!),
-        if (r != null) ...[
-          Text(
-            r.available == null
-                ? 'Недостаточно данных'
-                : r.allowed
-                ? 'В рамках текущего плана'
-                : 'План требует внимания',
-            key: const Key('purchase-result'),
-          ),
-          if (r.available != null)
-            Text('Доступно по плану ${rub(r.available!)}'),
-          Text(
-            'Горизонт ${r.horizon} · актуальность ${b.freshDate ?? 'не подтверждена'}',
-          ),
-          if (!r.fresh) const Text('Проверьте, что все операции внесены'),
-          for (final reason in r.reasons) Text(reason),
-          if (need > 0 && b.limits(month).containsKey(category.text))
-            for (final source
-                in b
-                    .limits(month)
-                    .keys
-                    .where(
-                      (k) =>
-                          k != category.text && b.remaining(month, k) >= need,
-                    ))
-              OutlinedButton(
-                onPressed: () => edit(
-                  context,
-                  'Подтвердить перенос лимита',
-                  [
-                    FieldSpec(
-                      'proposal',
-                      'Перенос из «$source» в «${category.text}», RUB',
-                      value: need.toStringAsFixedKopecks(),
-                      numeric: true,
-                    ),
-                  ],
-                  (v) => widget.repository.change(
-                    (b) => b.reallocate(
-                      month,
-                      source,
-                      category.text,
-                      money(v['proposal']!),
-                    ),
-                  ),
-                ),
-                child: Text(
-                  'Из «$source» ${rub(need)}: ${rub(b.limits(month)[source]! - need)} / ${rub(b.limits(month)[category.text]! + need)}',
+    return AdaptiveColumns(
+      primary: Column(
+        key: const Key('purchase-input'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 24,
+        children: [
+          ContentSection(
+            title: 'Что хотите купить?',
+            icon: Icons.shopping_bag_outlined,
+            children: [
+              TextField(
+                key: const Key('purchase-amount'),
+                controller: amount,
+                onChanged: resetResult,
+                decoration: const InputDecoration(labelText: 'Сумма, ₽'),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
                 ),
               ),
-          CashFlowPanel(budget: b, purchaseCost: money(amount.text)),
-          const Text(
-            'Проверка не записывает расход. Фактическую покупку можно внести на вкладке «Счета».',
+              TextField(
+                key: const Key('purchase-category'),
+                controller: category,
+                onChanged: resetResult,
+                decoration: const InputDecoration(labelText: 'Категория'),
+              ),
+              FilledButton.icon(
+                onPressed: () => setState(() {
+                  error = null;
+                  checked = true;
+                }),
+                icon: const Icon(Icons.check, size: 18),
+                label: const Text('Проверить покупку'),
+              ),
+              if (error != null)
+                StatusNotice(
+                  title: 'Проверьте ввод',
+                  message: error,
+                  warning: true,
+                ),
+              Text(
+                'Проверка не записывает расход. Фактическую покупку можно внести в разделе «Счета».',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
           ),
         ],
-      ],
+      ),
+      secondary: Column(
+        key: const Key('purchase-assessment'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 24,
+        children: [
+          ContentSection(
+            title: 'Результат проверки',
+            icon: Icons.fact_check_outlined,
+            children: [
+              if (r == null)
+                StatusNotice(
+                  title: error == null
+                      ? 'Сначала укажите покупку'
+                      : 'Исправьте данные покупки',
+                  message:
+                      'Оценка учитывает месячный план, резервы и расходы до дохода.',
+                ),
+              if (r != null) ...[
+                StatusNotice(
+                  key: const Key('purchase-result'),
+                  title: r.available == null
+                      ? 'Недостаточно данных'
+                      : r.allowed
+                      ? 'В рамках текущего плана'
+                      : 'План требует внимания',
+                  warning: !r.allowed,
+                ),
+                if (r.available != null)
+                  MoneyMetric(
+                    label: 'Доступно по плану',
+                    value: dashboardMoney(r.available!),
+                    emphasized: true,
+                  ),
+                if (r.horizon != null)
+                  Text(
+                    'До дохода ${budgetDate(r.horizon!)}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                Text(
+                  'Актуальность: ${b.freshDate == null ? 'не подтверждена' : budgetDate(b.freshDate!)}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (!r.fresh) const Text('Проверьте, что все операции внесены'),
+                for (final reason in r.reasons)
+                  Text(reason, style: Theme.of(context).textTheme.bodyMedium),
+                if (need > 0 && b.limits(month).containsKey(category.text))
+                  for (final source
+                      in b
+                          .limits(month)
+                          .keys
+                          .where(
+                            (k) =>
+                                k != category.text &&
+                                b.remaining(month, k) >= need,
+                          ))
+                    OutlinedButton(
+                      onPressed: () => edit(
+                        context,
+                        'Подтвердить перенос лимита',
+                        [
+                          FieldSpec(
+                            'proposal',
+                            'Перенос из «$source» в «${category.text}», RUB',
+                            value: need.toStringAsFixedKopecks(),
+                            numeric: true,
+                          ),
+                        ],
+                        (v) => widget.repository.change(
+                          (b) => b.reallocate(
+                            month,
+                            source,
+                            category.text,
+                            money(v['proposal']!),
+                          ),
+                        ),
+                      ),
+                      child: Text(
+                        'Из «$source» ${dashboardMoney(need)}: ${dashboardMoney(b.limits(month)[source]! - need)} / ${dashboardMoney(b.limits(month)[category.text]! + need)}',
+                      ),
+                    ),
+              ],
+            ],
+          ),
+          if (r != null)
+            ExpansionTile(
+              title: const Text('Прогноз после покупки'),
+              leading: const Icon(Icons.calendar_month_outlined, size: 20),
+              children: [
+                CashFlowPanel(budget: b, purchaseCost: money(amount.text)),
+              ],
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1283,63 +1464,44 @@ class Companion extends StatelessWidget {
     final reviews = budget.records('review').length,
         goals = budget.records('contribution').length;
     final text = reviews + goals == 0
-        ? 'Соня рядом. Можно начать с одного небольшого шага.'
-        : 'Соня замечает ваш прогресс: обзоров $reviews, пополнений целей $goals. Спасибо за внимание к себе.';
+        ? 'Копи рядом. Можно начать с одного небольшого шага.'
+        : 'Копи замечает ваш прогресс: обзоров $reviews, пополнений целей $goals. Спасибо за внимание к себе.';
     return Semantics(
       label: text,
-      child: Column(
-        children: [
-          AnimatedRotation(
-            turns: reviews + goals > 0 ? 0.02 : 0,
-            duration: budget.preferences['animations'] == false
-                ? Duration.zero
-                : const Duration(milliseconds: 500),
-            child: const CustomPaint(
-              size: Size(140, 120),
-              painter: DormousePainter(),
+      child: ExcludeSemantics(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppColors.accentSoft,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SizedBox(
+                  width: 96,
+                  height: 96,
+                  child: KopiMascot(
+                    progressCount: reviews + goals,
+                    animationsEnabled:
+                        budget.preferences['animations'] != false,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    text,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+              ],
             ),
           ),
-          Text(text),
-        ],
+        ),
       ),
     );
   }
-}
-
-class DormousePainter extends CustomPainter {
-  const DormousePainter();
-  @override
-  void paint(Canvas canvas, Size size) {
-    final paint = Paint()..color = const Color(0xff98745b);
-    canvas.drawOval(const Rect.fromLTWH(28, 35, 84, 74), paint);
-    canvas.drawCircle(const Offset(37, 36), 17, paint);
-    canvas.drawCircle(const Offset(103, 36), 17, paint);
-    paint.color = const Color(0xffe9ccb0);
-    canvas.drawOval(const Rect.fromLTWH(44, 63, 52, 38), paint);
-    paint.color = const Color(0xff2d342e);
-    paint.strokeWidth = 3;
-    paint.style = PaintingStyle.stroke;
-    canvas.drawArc(
-      const Rect.fromLTWH(43, 49, 17, 12),
-      3.14,
-      3.14,
-      false,
-      paint,
-    );
-    canvas.drawArc(
-      const Rect.fromLTWH(81, 49, 17, 12),
-      3.14,
-      3.14,
-      false,
-      paint,
-    );
-    canvas.drawArc(const Rect.fromLTWH(62, 75, 16, 10), 0, 3.14, false, paint);
-    paint.style = PaintingStyle.fill;
-    canvas.drawCircle(const Offset(70, 72), 3, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant DormousePainter oldDelegate) => false;
 }
 
 class ConflictOption extends StatelessWidget {
@@ -1451,50 +1613,78 @@ class BufferPanel extends StatelessWidget {
     final b = repository.budget, now = DateTime.now();
     final calendar = b.bufferCalendar(now);
     final broken = calendar.where((day) => (day.missing ?? 0) > 0).firstOrNull;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return ContentSection(
+      title: 'Финансовая подушка',
+      icon: Icons.shield_outlined,
       children: [
-        const Text('Финансовая подушка'),
         if (b.bufferTarget == 0)
           const Text('Защищённый минимум отключён')
         else ...[
+          MoneyMetric(
+            label: 'Защищено',
+            value: dashboardMoney(b.bufferTarget),
+            emphasized: true,
+          ),
           Text(
-            'Защищено ${rub(b.bufferTarget)} · обеспечено ${rub(b.bufferFunded(now))} · не хватает ${rub(b.bufferMissing(now))}',
+            'Обеспечено ${dashboardMoney(b.bufferFunded(now))} · не хватает ${dashboardMoney(b.bufferMissing(now))}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          LinearProgressIndicator(
+            value: (b.bufferFunded(now) / b.bufferTarget).clamp(0, 1),
+            minHeight: 5,
+            borderRadius: BorderRadius.circular(4),
+            backgroundColor: AppColors.border,
           ),
           if (b.bufferGoal != null)
-            Text('Цель: ${b.record(b.bufferGoal!).data['name']}'),
-          if (b.bufferOverlap)
-            const Text('Разделите цель подушки и резервы платежей'),
-          if (b.bufferMissing(now) > 0)
             Text(
-              'Подушка использована или ещё не обеспечена. Для восстановления нужно ${rub(b.bufferMissing(now))}; можно пополнить счёт или пересмотреть план.',
+              'Цель: ${b.record(b.bufferGoal!).data['name']}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (b.bufferOverlap)
+            const StatusNotice(
+              title: 'Разделите цель подушки и резервы платежей',
+              warning: true,
+            ),
+          if (b.bufferMissing(now) > 0)
+            StatusNotice(
+              title: 'Подушка пока не обеспечена',
+              message:
+                  'Для восстановления нужно ${dashboardMoney(b.bufferMissing(now))}. Можно пополнить счёт или пересмотреть план.',
+              warning: true,
             ),
           if (broken != null)
-            Text(
-              'По плану подушка уменьшится ${broken.date}: не хватает ${rub(broken.missing!)}',
+            StatusNotice(
+              title: 'Подушка уменьшится ${budgetDate(broken.date)}',
+              message: 'Не хватает ${dashboardMoney(broken.missing!)}',
+              warning: true,
             ),
           ExpansionTile(
             title: const Text('Прогноз подушки по дням'),
+            leading: const Icon(Icons.calendar_month_outlined, size: 20),
             children: [
-              const Text(
+              Text(
                 'До следующего дохода, максимум 30 дней. Ожидаемые деньги не зачисляются; учитываются планы, цели и неоплаченные платежи.',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
               if (calendar.isEmpty)
                 const Text(
                   'Доход ожидается сегодня. Показано текущее состояние подушки.',
                 ),
               for (final day in calendar)
-                ListTile(
-                  title: Text(day.date),
-                  subtitle: Text(
-                    day.note ??
-                        'Прогноз денег ${rub(day.balance!)} · нехватка подушки ${rub(day.missing!)}',
-                  ),
+                DetailRow(
+                  icon: Icons.shield_outlined,
+                  title: budgetDate(day.date),
+                  value: day.balance == null
+                      ? 'Нет расчёта'
+                      : dashboardMoney(day.balance!),
+                  details:
+                      day.note ??
+                      'Нехватка подушки ${dashboardMoney(day.missing!)}',
                 ),
             ],
           ),
         ],
-        TextButton(
+        TextButton.icon(
           onPressed: () => edit(
             context,
             'Настроить подушку',
@@ -1523,7 +1713,8 @@ class BufferPanel extends StatelessWidget {
               ),
             ),
           ),
-          child: const Text('Настроить подушку'),
+          icon: const Icon(Icons.tune, size: 18),
+          label: const Text('Настроить подушку'),
         ),
       ],
     );
