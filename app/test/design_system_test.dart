@@ -22,22 +22,37 @@ void main() {
       final repo = _PreviewRepository();
       addTearDown(repo.dispose);
       repo.budget.account('Основная карта', 12845000);
-      for (var page = 0; page < appDestinations.length; page++) {
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: PoluchkaTheme.light,
-            home: Scaffold(
-              body: BudgetPage(
-                key: ValueKey(page),
-                repository: repo,
-                page: page,
+      for (final mode in SignalMode.values) {
+        for (var page = 0; page < appDestinations.length; page++) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: mode.theme,
+              builder: (context, child) => SignalScreen(
+                style: (mode: mode, fx: false),
+                onChanged: (_) {},
+                child: child!,
+              ),
+              home: Scaffold(
+                body: BudgetPage(
+                  key: ValueKey(page),
+                  repository: repo,
+                  page: page,
+                ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text(appDestinations[page].title), findsOneWidget);
-        expect(tester.takeException(), isNull);
+          );
+          await tester.pumpAndSettle();
+          final title = appDestinations[page].title;
+          expect(
+            find.text(
+              mode == SignalMode.original && page != 0
+                  ? title.toUpperCase()
+                  : title,
+            ),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull, reason: mode.label);
+        }
       }
     });
   }
@@ -52,12 +67,16 @@ void main() {
     for (var page = 0; page < appDestinations.length; page++) {
       await tester.pumpWidget(
         MaterialApp(
-          theme: PoluchkaTheme.light,
+          theme: SignalMode.original.theme,
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(
               context,
             ).copyWith(textScaler: TextScaler.linear(2)),
-            child: child!,
+            child: SignalScreen(
+              style: (mode: SignalMode.original, fx: false),
+              onChanged: (_) {},
+              child: child!,
+            ),
           ),
           home: Scaffold(
             body: BudgetPage(key: ValueKey(page), repository: repo, page: page),
@@ -78,19 +97,26 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(375, 812));
     await tester.pumpWidget(PoluchkaApp(repository: repo));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(SignalNavigation), findsOneWidget);
     await tester.tap(find.byTooltip('Профиль и настройки'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Проверить покупку').last);
     await tester.pumpAndSettle();
-    expect(find.text('Можно себе позволить?'), findsOneWidget);
+    expect(find.text('МОЖНО СЕБЕ ПОЗВОЛИТЬ?'), findsOneWidget);
+    expect(find.byKey(const Key('purchase-amount')), findsOneWidget);
+    expect(
+      tester
+          .widget<SignalNavigation>(find.byType(SignalNavigation))
+          .selectedIndex,
+      -1,
+    );
     await tester.binding.setSurfaceSize(const Size(1280, 900));
     await tester.pumpAndSettle();
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.byType(NavigationBar), findsNothing);
     await tester.tap(find.text('История'));
     await tester.pumpAndSettle();
-    expect(find.text('История операций'), findsOneWidget);
+    expect(find.text('ИСТОРИЯ ОПЕРАЦИЙ'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

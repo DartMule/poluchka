@@ -3,6 +3,7 @@ import 'budget.dart';
 import 'design_system.dart';
 import 'dashboard.dart';
 import 'budget_views.dart';
+import 'entry_dialog.dart';
 
 class CashFlowPanel extends StatefulWidget {
   final Budget budget;
@@ -63,26 +64,35 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
           'Прогноз отделён от реальных денег на счетах.',
           style: Theme.of(context).textTheme.bodySmall,
         ),
-        TextField(
-          key: const Key('cash-end'),
-          controller: end,
-          decoration: const InputDecoration(
-            labelText: 'Горизонт прогноза, ГГГГ-ММ-ДД',
+        SignalField(
+          label: 'Горизонт прогноза',
+          child: TextField(
+            key: const Key('cash-end'),
+            controller: end,
+            decoration: signalOriginal(context)
+                ? signalInput(
+                    context,
+                    hint: 'ГГГГ-ММ-ДД',
+                    suffixIcon: DateButton(
+                      controller: end,
+                      enabled: true,
+                      onChanged: () => setState(() {}),
+                    ),
+                  )
+                : const InputDecoration(
+                    labelText: 'Горизонт прогноза, ГГГГ-ММ-ДД',
+                  ),
+            onChanged: (_) => setState(() {}),
           ),
-          onChanged: (_) => setState(() {}),
         ),
-        DropdownButtonFormField<String>(
+        FormSelect(
           key: const Key('cash-scenario'),
-          initialValue: scenario,
-          decoration: const InputDecoration(labelText: 'Сценарий премий'),
-          isExpanded: true,
-          items: [
-            for (final e in forecastScenarios.entries)
-              DropdownMenuItem(value: e.key, child: Text(e.value)),
-          ],
-          onChanged: (value) => setState(() => scenario = value!),
+          label: 'Сценарий премий',
+          value: scenario,
+          items: forecastScenarios,
+          onChanged: (value) => setState(() => scenario = value),
         ),
-        ExpansionTile(
+        SignalDisclosure(
           title: const Text('Как устроен прогноз'),
           children: const [
             Text(

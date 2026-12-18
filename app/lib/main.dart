@@ -6,6 +6,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'plan_dialog.dart';
+import 'appearance.dart';
+import 'console_pickers.dart';
+import 'limit_transfer_dialog.dart';
 import 'budget.dart';
 import 'design_system.dart';
 import 'kopi_mascot.dart';
@@ -53,30 +59,69 @@ Future<void> main() async {
   } catch (e) {
     error = 'Напоминания пока недоступны: $e';
   }
+  final appearance = AppearanceStore(repo.directory);
   runApp(
-    PoluchkaApp(repository: repo, initialError: error, reminders: reminders),
+    PoluchkaApp(
+      repository: repo,
+      store: appearance,
+      initialStyle: await appearance.read(),
+      initialError: error,
+      reminders: reminders,
+    ),
   );
 }
 
-class PoluchkaApp extends StatelessWidget {
+class PoluchkaApp extends StatefulWidget {
+  final AppearanceStore? store;
+  final SignalStyle initialStyle;
   final Repository repository;
   final String? initialError;
   final Reminders? reminders;
   const PoluchkaApp({
+    this.store,
+    this.initialStyle = defaultStyle,
     super.key,
     required this.repository,
     this.initialError,
     this.reminders,
   });
   @override
+  State<PoluchkaApp> createState() => _PoluchkaAppState();
+}
+
+class _PoluchkaAppState extends State<PoluchkaApp> {
+  late SignalStyle style = widget.initialStyle;
+  final messenger = GlobalKey<ScaffoldMessengerState>();
+
+  Future<void> changeStyle(SignalStyle next) async {
+    setState(() => style = next);
+    try {
+      await widget.store?.save(next);
+    } on FileSystemException {
+      messenger.currentState?.showSnackBar(
+        const SnackBar(content: Text('Не удалось сохранить оформление')),
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Получка',
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('ru')],
+    scaffoldMessengerKey: messenger,
     debugShowCheckedModeBanner: false,
-    theme: PoluchkaTheme.light,
+    theme: style.mode.theme,
+    themeAnimationDuration: Duration.zero,
+    builder: (context, child) => SignalScreen(
+      style: style,
+      onChanged: changeStyle,
+      child: SignalEffects(enabled: style.fx, child: child!),
+    ),
     home: Home(
-      repository: repository,
-      initialError: initialError,
-      reminders: reminders,
+      repository: widget.repository,
+      initialError: widget.initialError,
+      reminders: widget.reminders,
     ),
   );
 }
@@ -147,11 +192,33 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     builder: (context, _) {
       final repo = widget.repository;
       if (!repo.signedIn) return LoginPage(repository: repo, error: status);
+      final original =
+          SignalScreen.maybeOf(context)?.style.mode == SignalMode.original;
+      final accent = Theme.of(context).colorScheme.primary;
       return Scaffold(
         appBar: AppBar(
           title: Text(
             selected == 0 ? 'Получка' : appDestinations[selected].label,
+            style: original
+                ? TextStyle(
+                    color: accent,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1,
+                    shadows: SignalGlow.text(context),
+                  )
+                : null,
           ),
+          bottom: original
+              ? PreferredSize(
+                  preferredSize: const Size.fromHeight(2),
+                  child: SignalGlow(
+                    child: ColoredBox(
+                      color: accent,
+                      child: const SizedBox(height: 2, width: double.infinity),
+                    ),
+                  ),
+                )
+              : null,
           leading: mainPages.contains(selected)
               ? null
               : IconButton(
@@ -160,6 +227,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   icon: const Icon(Icons.arrow_back),
                 ),
           actions: [
+            if (selected == 0 &&
+                MediaQuery.sizeOf(context).width >= 350 &&
+                MediaQuery.textScalerOf(context).scale(14) <= 18)
+              const SignalFxButton(),
+            const AppearanceButton(),
             IconButton(
               key: const Key('sync-status'),
               tooltip: syncing ? 'Синхронизация' : status ?? 'Синхронизировать',
@@ -170,6 +242,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       height: 18,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
+                  : original
+                  ? SignalKeyIcon(
+                      status == 'Синхронизировано'
+                          ? Icons.done_all
+                          : Icons.sync,
+                      active: status == 'Синхронизировано',
+                    )
                   : Icon(
                       status == 'Синхронизировано'
                           ? Icons.check_circle_outline
@@ -177,23 +256,69 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       size: 20,
                     ),
             ),
-            PopupMenuButton<int>(
-              tooltip: 'Профиль и настройки',
-              icon: const Icon(Icons.account_circle_outlined),
-              onSelected: (page) async {
-                if (page == -1) {
-                  await repo.logout();
-                } else {
-                  setState(() => selected = page);
-                }
-              },
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 6, child: Text('Счета')),
-                PopupMenuItem(value: 3, child: Text('Проверить покупку')),
-                PopupMenuItem(value: 5, child: Text('Настройки')),
-                PopupMenuItem(value: -1, child: Text('Выйти')),
-              ],
-            ),
+            if (original)
+              IconButton(
+                tooltip: 'Профиль и настройки',
+                icon: const SignalKeyIcon(Icons.menu),
+                onPressed: () async {
+                  final page = await showDialog<int>(
+                    context: context,
+                    builder: (ctx) => SignalDialog(
+                      title: 'Меню',
+                      content: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: 8,
+                        children: [
+                          for (final option in const {
+                            6: 'Счета',
+                            3: 'Проверить покупку',
+                            5: 'Настройки',
+                          }.entries)
+                            SignalDialogAction(
+                              option.value,
+                              primary: option.key == selected,
+                              onPressed: () => Navigator.pop(ctx, option.key),
+                            ),
+                        ],
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx, -1),
+                          child: const Text('Выйти из аккаунта'),
+                        ),
+                        SignalDialogAction(
+                          'Закрыть',
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (!mounted || page == null) return;
+                  if (page == -1) {
+                    await repo.logout();
+                  } else {
+                    setState(() => selected = page);
+                  }
+                },
+              )
+            else
+              PopupMenuButton<int>(
+                tooltip: 'Профиль и настройки',
+                icon: const Icon(Icons.account_circle_outlined),
+                onSelected: (page) async {
+                  if (page == -1) {
+                    await repo.logout();
+                  } else {
+                    setState(() => selected = page);
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 6, child: Text('Счета')),
+                  PopupMenuItem(value: 3, child: Text('Проверить покупку')),
+                  PopupMenuItem(value: 5, child: Text('Настройки')),
+                  PopupMenuItem(value: -1, child: Text('Выйти')),
+                ],
+              ),
           ],
         ),
         body: LayoutBuilder(
@@ -206,13 +331,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     extended: constraints.maxWidth >= 1100,
                     selectedIndex: mainPages.contains(selected)
                         ? mainPages.indexOf(selected)
+                        : original
+                        ? null
                         : 0,
                     onDestinationSelected: (i) =>
                         setState(() => selected = mainPages[i]),
                     destinations: [
                       for (final page in mainPages)
                         NavigationRailDestination(
-                          icon: Icon(appDestinations[page].icon),
+                          icon: original
+                              ? SignalChannel(
+                                  number: mainPages.indexOf(page) + 1,
+                                  selected: selected == page,
+                                )
+                              : Icon(appDestinations[page].icon),
                           label: Text(appDestinations[page].label),
                         ),
                     ],
@@ -233,14 +365,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           ),
                         ),
                       Expanded(
-                        child: BudgetPage(
-                          repository: repo,
-                          page: selected,
-                          onNavigate: (page) => setState(() => selected = page),
-                          reminders: widget.reminders,
+                        child: MediaQuery.removePadding(
+                          context: context,
+                          removeBottom: !wide,
+                          child: BudgetPage(
+                            repository: repo,
+                            page: selected,
+                            onNavigate: (page) =>
+                                setState(() => selected = page),
+                            reminders: widget.reminders,
+                          ),
                         ),
                       ),
-                      if (!wide)
+                      if (!wide && original)
+                        SignalNavigation(
+                          labels: [
+                            for (final page in mainPages)
+                              appDestinations[page].label,
+                          ],
+                          selectedIndex: mainPages.indexOf(selected),
+                          onSelected: (i) =>
+                              setState(() => selected = mainPages[i]),
+                        )
+                      else if (!wide)
                         NavigationBar(
                           selectedIndex: mainPages.contains(selected)
                               ? mainPages.indexOf(selected)
@@ -299,7 +446,15 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> submit({bool debug = false}) async {
-    setState(() => busy = true);
+    if (busy) return;
+    if (!debug && code.text.trim().isEmpty) {
+      setState(() => message = 'Вставьте код из Telegram');
+      return;
+    }
+    setState(() {
+      busy = true;
+      message = null;
+    });
     try {
       await widget.repository.login(
         server.text.trim(),
@@ -315,79 +470,163 @@ class _LoginPageState extends State<LoginPage> {
     }
   }
 
+  static const bot = 'https://t.me/focused_villani_bot?start=poluchka';
+  Future<void> openBot() async {
+    try {
+      if (await launchUrl(
+        Uri.parse(bot),
+        mode: LaunchMode.externalApplication,
+      )) {
+        return;
+      }
+    } on PlatformException {
+      // Ссылка остаётся доступна для ручного открытия.
+    }
+    if (!mounted) return;
+    setState(
+      () => message =
+          'Скопируйте ссылку рядом с кнопкой и откройте её в браузере.',
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    body: Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.all(24),
-          children: [
-            const AppMark(),
-            const SizedBox(height: 24),
-            Text('Получка', style: Theme.of(context).textTheme.headlineLarge),
-            const SizedBox(height: 8),
-            const Text(
-              'Личный бюджет. Ваши данные доступны без интернета после первого входа.',
-            ),
-            const SizedBox(height: 28),
-            TextField(
-              key: const Key('server'),
-              controller: server,
-              enabled: !busy,
-              decoration: const InputDecoration(labelText: 'Сервер'),
-            ),
-            const SizedBox(height: 16),
-            const Text(
-              'Откройте VPN-бота в Telegram и выберите «Получка». '
-              'При первом входе владелец одобрит доступ. '
-              'Вставьте одноразовый код из личного сообщения бота.',
-            ),
-            const SizedBox(height: 8),
-            const SelectableText(
-              'https://t.me/focused_villani_bot?start=poluchka',
-            ),
-            TextButton.icon(
-              onPressed: () => Clipboard.setData(
-                const ClipboardData(
-                  text: 'https://t.me/focused_villani_bot?start=poluchka',
+    body: SafeArea(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(20),
+            children: [
+              const Row(
+                children: [
+                  AppMark(),
+                  Spacer(),
+                  SignalFxButton(),
+                  AppearanceButton(),
+                ],
+              ),
+              const SizedBox(height: 16),
+              if (signalOriginal(context))
+                const SignalHeading(title: 'Получка')
+              else
+                Text(
+                  'Получка',
+                  style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                    shadows: SignalGlow.text(context),
+                  ),
+                ),
+              const Text('Личный бюджет с доступом офлайн после входа.'),
+              const SizedBox(height: 24),
+              SignalPanel(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 14,
+                  children: [
+                    const SignalLabel('01 / Получите код'),
+                    const Text(
+                      'Выберите «Получка» в боте. При первом входе дождитесь одобрения владельца.',
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: busy ? null : openBot,
+                            child: const Text('Открыть Telegram'),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Скопировать ссылку на бота',
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              const ClipboardData(text: bot),
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Ссылка скопирована'),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.copy_outlined),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    const SignalLabel('02 / Вставьте код'),
+                    TextField(
+                      key: const Key('code'),
+                      controller: code,
+                      enabled: !busy,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      onSubmitted: (_) => submit(),
+                      decoration: signalOriginal(context)
+                          ? signalInput(
+                              context,
+                              hint: 'Код из Telegram',
+                            ).copyWith(helperText: 'Действует 10 минут')
+                          : const InputDecoration(
+                              labelText: 'Код из Telegram',
+                              helperText: 'Действует 10 минут',
+                            ),
+                    ),
+                    if (message ?? widget.error case final String text)
+                      Text(
+                        text,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    if (signalOriginal(context))
+                      SignalDialogAction(
+                        'Войти',
+                        primary: true,
+                        onPressed: busy ? null : () => submit(),
+                      )
+                    else
+                      SignalGlow(
+                        child: FilledButton(
+                          onPressed: busy ? null : () => submit(),
+                          child: const Text('Войти'),
+                        ),
+                      ),
+                    if (busy) const LinearProgressIndicator(),
+                  ],
                 ),
               ),
-              icon: const Icon(Icons.copy_outlined),
-              label: const Text('Скопировать ссылку на бота'),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('code'),
-              controller: code,
-              enabled: !busy,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: const InputDecoration(labelText: 'Код из Telegram'),
-            ),
-            const SizedBox(height: 16),
-            FilledButton(
-              onPressed: busy ? null : () => submit(),
-              child: const Text('Войти'),
-            ),
-            if (localDebugLogin) ...[
-              TextField(
-                key: const Key('email'),
-                controller: email,
-                enabled: !busy,
-                decoration: const InputDecoration(
-                  labelText: 'Локальный debug-профиль',
+              const SizedBox(height: 12),
+              SignalDisclosure(
+                title: const Text('Настройки сервера'),
+                children: [
+                  TextField(
+                    key: const Key('server'),
+                    controller: server,
+                    enabled: !busy,
+                    decoration: signalOriginal(context)
+                        ? signalInput(context, hint: 'Адрес сервера')
+                        : const InputDecoration(labelText: 'Сервер'),
+                  ),
+                ],
+              ),
+              if (localDebugLogin) ...[
+                TextField(
+                  key: const Key('email'),
+                  controller: email,
+                  enabled: !busy,
+                  decoration: const InputDecoration(
+                    labelText: 'Локальный debug-профиль',
+                  ),
                 ),
-              ),
-              OutlinedButton(
-                onPressed: busy ? null : () => submit(debug: true),
-                child: const Text('Войти без кода (debug)'),
-              ),
+                OutlinedButton(
+                  onPressed: busy ? null : () => submit(debug: true),
+                  child: const Text('Войти без кода (debug)'),
+                ),
+              ],
             ],
-            if (busy) const LinearProgressIndicator(),
-            if (message ?? widget.error case final String text) Text(text),
-          ],
+          ),
         ),
       ),
     ),
@@ -412,6 +651,8 @@ class BudgetPage extends StatefulWidget {
 
 class _BudgetPageState extends State<BudgetPage> {
   String month = monthKey(DateTime.now());
+  Revision? lastExpense;
+  bool undoing = false;
   Repository get repo => widget.repository;
   Budget get b => repo.budget;
   String get today => dateKey(DateTime.now());
@@ -430,15 +671,7 @@ class _BudgetPageState extends State<BudgetPage> {
         : accounts.keys.firstOrNull ?? '';
   }
 
-  Future<void> selectMonth() => edit(
-    context,
-    'Выбрать месяц',
-    [FieldSpec('month', 'ГГГГ-ММ', value: month)],
-    (v) async {
-      parseDate('${v['month']}-01');
-      setState(() => month = v['month']!);
-    },
-  );
+  void selectMonth(String value) => setState(() => month = value);
 
   void openPage(int page) {
     if (widget.onNavigate != null) {
@@ -487,20 +720,70 @@ class _BudgetPageState extends State<BudgetPage> {
     icon: Icons.account_balance_wallet_outlined,
     description: 'Карта, накопительный счёт или наличные.',
   );
-  Future<void> operation([Revision? op, String type = 'expense']) {
-    final d = op?.data ?? <String, dynamic>{};
-    type = d['type'] as String? ?? type;
-    if (accounts.isEmpty) {
-      return edit(
-        context,
-        'Сначала создайте счёт',
-        const [],
-        (_) => Future.error(
-          const FormatException('Добавьте счёт в разделе «Счета»'),
+
+  Future<void> undoExpense(Revision saved) async {
+    if (undoing) return;
+    setState(() => undoing = true);
+    try {
+      await repo.change((budget) {
+        final versions = budget.heads[saved.entity];
+        if (versions == null ||
+            versions.length != 1 ||
+            versions.single.id != saved.id) {
+          throw const FormatException(
+            'Расход изменился. Проверьте его в истории.',
+          );
+        }
+        budget.cancelOperation(saved.entity);
+      });
+      if (mounted && lastExpense == saved) setState(() => lastExpense = null);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            error is FormatException
+                ? error.message
+                : 'Не удалось отменить расход. Попробуйте ещё раз.',
+          ),
         ),
       );
+    } finally {
+      if (mounted) setState(() => undoing = false);
+    }
+  }
+
+  Future<void> operation([Revision? op, String type = 'expense']) =>
+      enterOperation(op: op, type: type);
+
+  Future<void> enterOperation({
+    Revision? op,
+    String type = 'expense',
+    Revision? repeat,
+    ({int amount, String category})? purchase,
+    VoidCallback? onSaved,
+  }) {
+    final d =
+        op?.data ??
+        <String, dynamic>{
+          if (purchase != null) ...{
+            'amount': purchase.amount,
+            'category': purchase.category,
+          },
+          if (repeat != null) ...{
+            'category': repeat.data['category'],
+            'amount': repeat.data['amount'],
+            'account': repeat.data['account'],
+          },
+        };
+    type = d['type'] as String? ?? type;
+    if (accounts.isEmpty) {
+      return account();
     }
     final selectedType = type;
+    final quickExpense = op == null && type == 'expense';
+    final compact = quickExpense || (op == null && type == 'income');
+    final transfer = type == 'transfer';
     if (d['cancelled'] == true) {
       return edit(
         context,
@@ -517,9 +800,16 @@ class _BudgetPageState extends State<BudgetPage> {
             ReceiptDialog(repository: repo, type: selectedType, operation: op),
       );
     }
+    final now = DateTime.now();
+    final dates = {
+      dateKey(now): 'Сегодня',
+      dateKey(DateTime(now.year, now.month, now.day - 1)): 'Вчера',
+    };
     return edit(
       context,
-      op == null
+      repeat != null
+          ? 'Повторить расход'
+          : op == null
           ? {
                   'expense': 'Расход',
                   'income': 'Доход',
@@ -545,40 +835,63 @@ class _BudgetPageState extends State<BudgetPage> {
             numeric: true,
             prominent: true,
           ),
-        FieldSpec(
-          'category',
-          'Категория',
-          value: d['category'] as String? ?? '',
-          suggestions: b
-              .records('operation')
-              .reversed
-              .map((e) => e.data['category'] as String)
-              .where((e) => e.isNotEmpty)
-              .toSet()
-              .take(8)
-              .toList(),
-        ),
+        if (!transfer)
+          FieldSpec(
+            'category',
+            type == 'income' ? 'Источник дохода' : 'Категория',
+            value: d['category'] as String? ?? '',
+            suggestions: {
+              for (final entry in b.records('operation').reversed)
+                if (entry.data['type'] == type &&
+                    (entry.data['category'] as String).isNotEmpty)
+                  entry.data['category'] as String,
+              if (type == 'expense') ...b.limits(monthKey(DateTime.now())).keys,
+              if (quickExpense) ...['Продукты', 'Транспорт', 'Кафе'],
+              if (type == 'income') ...['Зарплата', 'Премия', 'Подработка'],
+            }.take(5).toList(),
+          ),
         if (type != 'adjustment')
           FieldSpec(
             'account',
-            'Счёт',
+            transfer ? 'Откуда' : 'Счёт',
+            detail: compact,
             value: d['account'] as String? ?? lastAccount,
             choices: accounts,
           ),
         if (type == 'transfer')
           FieldSpec(
             'to',
-            'Счёт получения',
-            value: d['to'] as String? ?? '',
+            'Куда',
+            value:
+                d['to'] as String? ??
+                (accounts.length == 2
+                    ? accounts.keys.firstWhere((id) => id != lastAccount)
+                    : ''),
             choices: accounts,
+          ),
+        if (transfer)
+          FieldSpec(
+            'category',
+            'Категория',
+            detail: true,
+            value: d['category'] as String? ?? '',
           ),
         if (type != 'adjustment')
           FieldSpec(
             'date',
-            'Дата, ГГГГ-ММ-ДД',
-            value: d['date'] as String? ?? today,
+            'Дата',
+            isDate: true,
+            detail: compact || transfer,
+            value: d['date'] as String? ?? dateKey(now),
+            suggestions: dates.keys.toList(),
+            suggestionLabels: dates,
           ),
-        FieldSpec('note', 'Заметка', value: d['note'] as String? ?? ''),
+        FieldSpec(
+          'note',
+          'Заметка',
+          detail: compact || transfer,
+          value: d['note'] as String? ?? '',
+        ),
         if (op != null && type == 'expense')
           const FieldSpec(
             'state',
@@ -589,10 +902,11 @@ class _BudgetPageState extends State<BudgetPage> {
               'cancelled': 'Отменить запись',
             },
           ),
-        if (type == 'income')
+        if (type == 'income' &&
+            (b.expectations.isNotEmpty || d['expected'] != null))
           FieldSpec(
             'expected',
-            'Связать с ожидаемым доходом',
+            'Ожидаемый доход',
             value: d['expected'] as String? ?? 'none',
             choices: {
               'none': 'Без связи',
@@ -602,26 +916,38 @@ class _BudgetPageState extends State<BudgetPage> {
             },
           ),
       ],
-      (v) => repo.change((b) {
-        if (op != null && selectedType == 'adjustment') {
-          b.clarify(op.entity, v['category']!, note: v['note']);
-        } else {
-          b.operation(
-            selectedType,
-            v['account']!,
-            money(v['amount']!),
-            v['date']!,
-            category: v['category']!,
-            note: v['note']!,
-            to: v['to'],
-            id: op?.entity,
-            payment: d['payment'] as String?,
-            expected: v['expected'] == 'none' ? null : v['expected'],
-            goal: d['goal'] as String?,
-            cancelled: v['state'] == 'cancelled',
-          );
+      (v) async {
+        Revision? candidate;
+        await repo.change((b) {
+          if (op != null && selectedType == 'adjustment') {
+            b.clarify(op.entity, v['category']!, note: v['note']);
+          } else {
+            final id = b.operation(
+              selectedType,
+              v['account']!,
+              money(v['amount']!),
+              v['date']!,
+              category: v['category']!,
+              note: v['note']!,
+              to: v['to'],
+              id: op?.entity,
+              payment: d['payment'] as String?,
+              expected: v['expected'] == 'none' ? null : v['expected'],
+              goal: d['goal'] as String?,
+              cancelled: v['state'] == 'cancelled',
+            );
+            if (quickExpense) candidate = b.record(id);
+          }
+        });
+        final saved = candidate;
+        if (saved != null) onSaved?.call();
+        if (mounted && saved != null && widget.page == 0) {
+          setState(() {
+            lastExpense = saved;
+            month = monthKey(parseDate(saved.data['date'] as String));
+          });
         }
-      }),
+      },
       icon: switch (type) {
         'expense' => Icons.shopping_bag_outlined,
         'income' => Icons.south_west,
@@ -629,48 +955,19 @@ class _BudgetPageState extends State<BudgetPage> {
         _ => Icons.fact_check_outlined,
       },
       description: switch (type) {
-        'expense' => 'Укажите сумму, категорию и счёт списания.',
-        'income' => 'Запишите фактически полученные деньги.',
-        'transfer' => 'Укажите сумму и счета перевода.',
+        'expense' =>
+          quickExpense ? null : 'Укажите сумму, категорию и счёт списания.',
+        'income' => null,
+        'transfer' => null,
         _ => 'Уточните категорию и пояснение к сверке.',
       },
     );
   }
 
-  Future<void> plan() => edit(
-    context,
-    'Месячный план',
-    [
-      FieldSpec('month', 'Месяц, ГГГГ-ММ', value: month),
-      FieldSpec(
-        'total',
-        'Общий бюджет, RUB',
-        value: (b.monthPlan(month)?.data['total'] as int? ?? 0)
-            .toStringAsFixedKopecks(),
-        numeric: true,
-      ),
-      FieldSpec(
-        'limits',
-        'Лимиты: категория=рубли; категория=рубли',
-        value: b
-            .limits(month)
-            .entries
-            .map((e) => '${e.key}=${e.value.toStringAsFixedKopecks()}')
-            .join('; '),
-      ),
-    ],
-    (v) => repo.change((b) {
-      final limits = <String, int>{};
-      for (final item
-          in v['limits']!.split(';').where((e) => e.trim().isNotEmpty)) {
-        final pair = item.split('=');
-        if (pair.length != 2) {
-          throw const FormatException('Лимит: категория=рубли');
-        }
-        limits[pair[0].trim()] = money(pair[1]);
-      }
-      b.plan(v['month']!, money(v['total']!), limits);
-    }),
+  Future<void> plan() => editPlan(month);
+  Future<void> editPlan(String month) => showDialog<void>(
+    context: context,
+    builder: (_) => PlanDialog(month: month, repository: repo),
   );
   Future<void> expected([Revision? item]) => edit(
     context,
@@ -678,7 +975,7 @@ class _BudgetPageState extends State<BudgetPage> {
     [
       FieldSpec(
         'amount',
-        'Сумма, RUB',
+        'Сумма, ₽',
         value: item == null
             ? ''
             : (item.data['amount'] as int).toStringAsFixedKopecks(),
@@ -686,7 +983,8 @@ class _BudgetPageState extends State<BudgetPage> {
       ),
       FieldSpec(
         'date',
-        'Дата, ГГГГ-ММ-ДД',
+        'Дата',
+        isDate: true,
         value: item?.data['date'] as String? ?? today,
       ),
       FieldSpec(
@@ -694,7 +992,7 @@ class _BudgetPageState extends State<BudgetPage> {
         'Определённость поступления',
         value: item?.data['confirmed'] == false ? 'no' : 'yes',
         choices: const {
-          'yes': 'Подтверждено для горизонта покупки',
+          'yes': 'Учитывать при покупках',
           'no': 'Предварительная оценка',
         },
       ),
@@ -732,14 +1030,15 @@ class _BudgetPageState extends State<BudgetPage> {
         confirmed: v['income-confirmed'] == 'yes',
       );
     }),
+    icon: Icons.event_available_outlined,
   );
   Future<void> payment() => edit(
     context,
     'Обязательный платёж',
     [
       const FieldSpec('name', 'Название'),
-      const FieldSpec('amount', 'Сумма, RUB', numeric: true),
-      FieldSpec('date', 'Первая дата, ГГГГ-ММ-ДД', value: today),
+      const FieldSpec('amount', 'Сумма, ₽', numeric: true),
+      FieldSpec('date', 'Первая дата', isDate: true, value: today),
       const FieldSpec(
         'monthly',
         'Повторение',
@@ -763,20 +1062,22 @@ class _BudgetPageState extends State<BudgetPage> {
         goal: v['goal'] == 'none' ? null : v['goal'],
       );
     }),
+    icon: Icons.receipt_long_outlined,
   );
   Future<void> pay(Map<String, dynamic> item, {bool change = false}) => edit(
     context,
-    change ? 'Изменить ожидаемый платёж' : 'Подтвердить фактическую оплату',
+    change ? 'Изменить платёж' : 'Оплатить «${item['name']}»',
     [
       FieldSpec(
         'amount',
-        'Фактическая сумма, RUB',
+        change ? 'Ожидаемая сумма, ₽' : 'Оплачено, ₽',
         value: (item['amount'] as int).toStringAsFixedKopecks(),
         numeric: true,
       ),
       FieldSpec(
         'date',
-        'Дата, ГГГГ-ММ-ДД',
+        'Дата',
+        isDate: true,
         value: change ? item['date'] as String : today,
       ),
       if (!change)
@@ -808,23 +1109,20 @@ class _BudgetPageState extends State<BudgetPage> {
     'Новая цель',
     const [
       FieldSpec('name', 'Название'),
-      FieldSpec('amount', 'Целевая сумма, RUB', numeric: true),
-      FieldSpec('deadline', 'Срок, ГГГГ-ММ-ДД (необязательно)'),
+      FieldSpec('amount', 'Целевая сумма, ₽', numeric: true),
+      FieldSpec('deadline', 'Срок (необязательно)', isDate: true),
     ],
     (v) => repo.change((b) {
       b.goal(v['name']!, money(v['amount']!), deadline: v['deadline']);
     }),
+    icon: Icons.flag_outlined,
   );
   Future<void> contribute(Revision goal) => edit(
     context,
-    'Подтвердить пополнение «${goal.data['name']}»',
+    'Пополнить «${goal.data['name']}»',
     [
-      const FieldSpec(
-        'amount',
-        'Резерв из существующих денег, RUB',
-        numeric: true,
-      ),
-      FieldSpec('date', 'Дата', value: today),
+      const FieldSpec('amount', 'Отложить, ₽', numeric: true),
+      FieldSpec('date', 'Дата', isDate: true, value: today),
     ],
     (v) => repo.change(
       (b) => b.contribute(goal.entity, money(v['amount']!), v['date']!),
@@ -841,7 +1139,7 @@ class _BudgetPageState extends State<BudgetPage> {
         numeric: true,
         prominent: true,
       ),
-      FieldSpec('date', 'Дата', value: today),
+      FieldSpec('date', 'Дата', isDate: true, value: today),
       const FieldSpec('note', 'Пояснение'),
     ],
     (v) => repo.change((b) {
@@ -942,19 +1240,42 @@ class _BudgetPageState extends State<BudgetPage> {
                       budget: b,
                       now: now,
                       month: month,
-                      onMonth: (value) => setState(() => month = value),
+                      onMonth: (value) => setState(() {
+                        month = value;
+                        lastExpense = null;
+                      }),
                       onNavigate: openPage,
                       onOperation: operation,
+                      onRepeat: (source) => enterOperation(repeat: source),
                       onAccount: account,
-                      onExpense: () => b.records('account').isEmpty
-                          ? account()
-                          : operation(),
+                      onExpense: operation,
+                      onIncome: () => operation(null, 'income'),
+                      onPlan: () => editPlan(monthKey(now)),
+                      onExpected: expected,
                       operationLabels: operationLabels,
                     ),
                   ],
                 ),
               ),
-              if (!desktop)
+              if (lastExpense case final saved?
+                  when b.heads[saved.entity]?.singleOrNull?.id == saved.id)
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 4,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: SignalFeedback(
+                      message:
+                          'Записан расход ${dashboardMoney(saved.data['amount'] as int)}',
+                      action: 'Отменить',
+                      onAction: undoing ? null : () => undoExpense(saved),
+                      onDismiss: () => setState(() => lastExpense = null),
+                    ),
+                  ),
+                ),
+              if (!desktop && accounts.isNotEmpty)
                 SafeArea(
                   top: false,
                   child: Padding(
@@ -963,12 +1284,12 @@ class _BudgetPageState extends State<BudgetPage> {
                       constraints: const BoxConstraints(maxWidth: 680),
                       child: SizedBox(
                         width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: () => b.records('account').isEmpty
-                              ? account()
-                              : operation(),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Записать расход'),
+                        child: SignalGlow(
+                          child: FilledButton.icon(
+                            onPressed: operation,
+                            icon: const Icon(Icons.add),
+                            label: const Text('Записать расход'),
+                          ),
                         ),
                       ),
                     ),
@@ -1042,8 +1363,12 @@ class _BudgetPageState extends State<BudgetPage> {
                   title: 'Внешний вид',
                   icon: Icons.palette_outlined,
                   children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
+                    if (SignalScreen.maybeOf(context) case final screen?)
+                      SignalControls(
+                        value: screen.style,
+                        onChanged: screen.onChanged,
+                      ),
+                    SignalSwitchTile(
                       title: const Text('Анимации'),
                       subtitle: const Text('Плавные движения персонажа'),
                       value: b.preferences['animations'] != false,
@@ -1067,8 +1392,7 @@ class _BudgetPageState extends State<BudgetPage> {
                         'weekly': 'Еженедельный обзор',
                         'payments': 'Напоминания о платежах',
                       }.entries)
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
+                        SignalSwitchTile(
                           title: Text(setting.value),
                           value: b.preferences[setting.key] == true,
                           onChanged: (enabled) async {
@@ -1093,13 +1417,20 @@ class _BudgetPageState extends State<BudgetPage> {
                         ),
                       TextButton(
                         onPressed: () async {
-                          final picked = await showTimePicker(
-                            context: context,
-                            initialTime: TimeOfDay(
-                              hour: b.preferences['hour'] as int? ?? 20,
-                              minute: b.preferences['minute'] as int? ?? 0,
-                            ),
+                          final initial = TimeOfDay(
+                            hour: b.preferences['hour'] ?? 20,
+                            minute: b.preferences['minute'] ?? 0,
                           );
+                          final picked = signalOriginal(context)
+                              ? await showDialog<TimeOfDay>(
+                                  context: context,
+                                  builder: (_) =>
+                                      ConsoleClock(initial: initial),
+                                )
+                              : await showTimePicker(
+                                  context: context,
+                                  initialTime: initial,
+                                );
                           if (picked != null) {
                             await repo.change(
                               (b) => b.settings({
@@ -1200,68 +1531,83 @@ class _BudgetPageState extends State<BudgetPage> {
                   icon: const Icon(Icons.add),
                   label: const Text('Записать расход'),
                 ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => operation(null, 'income'),
-                      icon: const Icon(Icons.south_west, size: 18),
-                      label: const Text('Записать доход'),
-                    ),
-                    TextButton.icon(
-                      onPressed: () => operation(null, 'transfer'),
-                      icon: const Icon(Icons.swap_horiz, size: 18),
-                      label: const Text('Перевести между счетами'),
-                    ),
-                    for (final type in receiptTypes)
-                      TextButton.icon(
-                        onPressed: () => operation(null, type),
-                        icon: const Icon(Icons.undo, size: 18),
-                        label: Text(
-                          type == 'refund'
+                if (signalOriginal(context))
+                  ActionGrid(
+                    children: [
+                      for (final option in {
+                        'income': 'Записать доход',
+                        'transfer': 'Перевести между счетами',
+                        for (final type in receiptTypes)
+                          type: type == 'refund'
                               ? 'Записать возврат'
                               : 'Записать возмещение',
+                      }.entries)
+                        OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            shape: const RoundedRectangleBorder(),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 10,
+                            ),
+                          ),
+                          onPressed: () => operation(null, option.key),
+                          child: Text(
+                            option.value,
+                            textAlign: TextAlign.center,
+                          ),
                         ),
-                      ),
-                  ],
-                ),
-                if (b
-                    .records('operation')
-                    .any((e) => (e.data['category'] as String).isNotEmpty)) ...[
-                  const SectionHeading('Недавние категории'),
+                    ],
+                  )
+                else
                   Wrap(
                     spacing: 8,
                     runSpacing: 4,
                     children: [
-                      for (final category
-                          in b
-                              .records('operation')
-                              .reversed
-                              .map((e) => e.data['category'] as String)
-                              .where((e) => e.isNotEmpty)
-                              .toSet()
-                              .take(8))
-                        Chip(label: Text(category)),
+                      TextButton.icon(
+                        onPressed: () => operation(null, 'income'),
+                        icon: const Icon(Icons.south_west, size: 18),
+                        label: const Text('Записать доход'),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => operation(null, 'transfer'),
+                        icon: const Icon(Icons.swap_horiz, size: 18),
+                        label: const Text('Перевести между счетами'),
+                      ),
+                      for (final type in receiptTypes)
+                        TextButton.icon(
+                          onPressed: () => operation(null, type),
+                          icon: const Icon(Icons.undo, size: 18),
+                          label: Text(
+                            type == 'refund'
+                                ? 'Записать возврат'
+                                : 'Записать возмещение',
+                          ),
+                        ),
                     ],
                   ),
-                ],
               ],
             ),
           ),
-        if (widget.page == 3) PurchasePanel(repository: repo),
+        if (widget.page == 3)
+          PurchasePanel(
+            repository: repo,
+            onRecord: (amount, category, onSaved) => enterOperation(
+              purchase: (amount: amount, category: category),
+              onSaved: onSaved,
+            ),
+          ),
         if (widget.page == 4)
           ReviewView(
             budget: b,
             now: now,
             weekStart: weekStart,
-            month: month,
+            month: monthKey(now),
             operations: weekOps.toList(),
             labels: operationLabels,
             companion: Companion(budget: b),
             onConfirm: () => repo.change((b) => b.confirmFresh(now)),
             onComplete: () => repo.change((b) => b.completeReview(now)),
-            onPlan: plan,
+            onPlan: () => editPlan(monthKey(now)),
             onOperation: operation,
           ),
       ],
@@ -1271,13 +1617,19 @@ class _BudgetPageState extends State<BudgetPage> {
 
 class PurchasePanel extends StatefulWidget {
   final Repository repository;
-  const PurchasePanel({super.key, required this.repository});
+  final void Function(int, String, VoidCallback) onRecord;
+  const PurchasePanel({
+    super.key,
+    required this.repository,
+    required this.onRecord,
+  });
   @override
   State<PurchasePanel> createState() => _PurchasePanelState();
 }
 
 class _PurchasePanelState extends State<PurchasePanel> {
   final amount = TextEditingController(), category = TextEditingController();
+  final resultKey = GlobalKey();
   bool checked = false;
   String? error;
   @override
@@ -1297,10 +1649,19 @@ class _PurchasePanelState extends State<PurchasePanel> {
     final b = widget.repository.budget,
         now = DateTime.now(),
         month = monthKey(DateTime.now());
+    final console = signalOriginal(context);
+    final selectedCategory = category.text.trim();
+    final categories = {
+      ...b.limits(month).keys,
+      for (final op in b.records('operation').reversed)
+        if (op.data['type'] == 'expense' &&
+            (op.data['category'] as String).isNotEmpty)
+          op.data['category'] as String,
+    }.take(4);
     Purchase? result;
     if (checked) {
       try {
-        result = b.purchase(money(amount.text), category.text, now);
+        result = b.purchase(money(amount.text), selectedCategory, now);
       } catch (e) {
         error = e is FormatException ? e.message : e.toString();
       }
@@ -1309,8 +1670,8 @@ class _PurchasePanelState extends State<PurchasePanel> {
         need = r == null
             ? 0
             : money(amount.text) -
-                  (b.limits(month).containsKey(category.text)
-                      ? b.remaining(month, category.text)
+                  (b.limits(month).containsKey(selectedCategory)
+                      ? b.remaining(month, selectedCategory)
                       : 0);
     return AdaptiveColumns(
       primary: Column(
@@ -1318,32 +1679,90 @@ class _PurchasePanelState extends State<PurchasePanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 24,
         children: [
-          ContentSection(
-            title: 'Что хотите купить?',
-            icon: Icons.shopping_bag_outlined,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
             children: [
-              TextField(
-                key: const Key('purchase-amount'),
-                controller: amount,
-                onChanged: resetResult,
-                decoration: const InputDecoration(labelText: 'Сумма, ₽'),
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
+              SignalField(
+                label: 'Сумма, ₽',
+                child: TextField(
+                  key: const Key('purchase-amount'),
+                  controller: amount,
+                  onChanged: resetResult,
+                  decoration: console
+                      ? signalInput(context)
+                      : const InputDecoration(labelText: 'Сумма, ₽'),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                 ),
               ),
-              TextField(
-                key: const Key('purchase-category'),
-                controller: category,
-                onChanged: resetResult,
-                decoration: const InputDecoration(labelText: 'Категория'),
+              SignalField(
+                label: 'Категория',
+                child: TextField(
+                  key: const Key('purchase-category'),
+                  controller: category,
+                  onChanged: resetResult,
+                  decoration: console
+                      ? signalInput(context)
+                      : const InputDecoration(labelText: 'Категория'),
+                ),
               ),
-              FilledButton.icon(
-                onPressed: () => setState(() {
-                  error = null;
-                  checked = true;
-                }),
-                icon: const Icon(Icons.check, size: 18),
-                label: const Text('Проверить покупку'),
+              if (categories.isNotEmpty)
+                if (console)
+                  SignalOptions<String>(
+                    items: {for (final name in categories) name: name},
+                    value: selectedCategory,
+                    onChanged: (name) {
+                      category.text = selectedCategory == name ? '' : name;
+                      resetResult(selectedCategory);
+                      FocusScope.of(context).unfocus();
+                    },
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final name in categories)
+                        ChoiceChip(
+                          label: Text(name),
+                          selected: selectedCategory == name,
+                          onSelected: (selected) {
+                            category.text = selected ? name : '';
+                            resetResult(selectedCategory);
+                            FocusScope.of(context).unfocus();
+                          },
+                        ),
+                    ],
+                  ),
+              SignalGlow(
+                child: FilledButton.icon(
+                  style: console
+                      ? FilledButton.styleFrom(
+                          shape: const RoundedRectangleBorder(),
+                        )
+                      : null,
+                  onPressed: () {
+                    FocusScope.of(context).unfocus();
+                    setState(() {
+                      error = null;
+                      checked = true;
+                    });
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      final target = resultKey.currentContext;
+                      if (target != null) {
+                        Scrollable.ensureVisible(
+                          target,
+                          duration: const Duration(milliseconds: 220),
+                          curve: Curves.easeOut,
+                          alignment: 0.15,
+                        );
+                      }
+                    });
+                  },
+                  icon: const Icon(Icons.check, size: 18),
+                  label: const Text('Проверить покупку'),
+                ),
               ),
               if (error != null)
                 StatusNotice(
@@ -1352,7 +1771,7 @@ class _PurchasePanelState extends State<PurchasePanel> {
                   warning: true,
                 ),
               Text(
-                'Проверка не записывает расход. Фактическую покупку можно внести в разделе «Счета».',
+                'Проверка учитывает план и резервы. Деньги не списываются.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
@@ -1364,19 +1783,12 @@ class _PurchasePanelState extends State<PurchasePanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 24,
         children: [
-          ContentSection(
-            title: 'Результат проверки',
-            icon: Icons.fact_check_outlined,
-            children: [
-              if (r == null)
-                StatusNotice(
-                  title: error == null
-                      ? 'Сначала укажите покупку'
-                      : 'Исправьте данные покупки',
-                  message:
-                      'Оценка учитывает месячный план, резервы и расходы до дохода.',
-                ),
-              if (r != null) ...[
+          if (r != null)
+            ContentSection(
+              key: resultKey,
+              title: 'Результат проверки',
+              icon: Icons.fact_check_outlined,
+              children: [
                 StatusNotice(
                   key: const Key('purchase-result'),
                   title: r.available == null
@@ -1404,46 +1816,53 @@ class _PurchasePanelState extends State<PurchasePanel> {
                 if (!r.fresh) const Text('Проверьте, что все операции внесены'),
                 for (final reason in r.reasons)
                   Text(reason, style: Theme.of(context).textTheme.bodyMedium),
-                if (need > 0 && b.limits(month).containsKey(category.text))
+                if (r.allowed && b.records('account').isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: () => widget.onRecord(
+                      money(amount.text),
+                      selectedCategory,
+                      () {
+                        if (!mounted) return;
+                        amount.clear();
+                        category.clear();
+                        resetResult('');
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Расход записан')),
+                        );
+                      },
+                    ),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Записать расход'),
+                  ),
+                if (need > 0 && b.limits(month).containsKey(selectedCategory))
                   for (final source
                       in b
                           .limits(month)
                           .keys
                           .where(
                             (k) =>
-                                k != category.text &&
+                                k != selectedCategory &&
                                 b.remaining(month, k) >= need,
                           ))
                     OutlinedButton(
-                      onPressed: () => edit(
-                        context,
-                        'Подтвердить перенос лимита',
-                        [
-                          FieldSpec(
-                            'proposal',
-                            'Перенос из «$source» в «${category.text}», RUB',
-                            value: need.toStringAsFixedKopecks(),
-                            numeric: true,
-                          ),
-                        ],
-                        (v) => widget.repository.change(
-                          (b) => b.reallocate(
-                            month,
-                            source,
-                            category.text,
-                            money(v['proposal']!),
-                          ),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => LimitTransferDialog(
+                          repository: widget.repository,
+                          month: month,
+                          source: source,
+                          destination: selectedCategory,
+                          amount: need,
                         ),
                       ),
                       child: Text(
-                        'Из «$source» ${dashboardMoney(need)}: ${dashboardMoney(b.limits(month)[source]! - need)} / ${dashboardMoney(b.limits(month)[category.text]! + need)}',
+                        'Из «$source» ${dashboardMoney(need)}: ${dashboardMoney(b.limits(month)[source]! - need)} / ${dashboardMoney(b.limits(month)[selectedCategory]! + need)}',
                       ),
                     ),
               ],
-            ],
-          ),
+            ),
           if (r != null)
-            ExpansionTile(
+            SignalDisclosure(
               title: const Text('Прогноз после покупки'),
               leading: const Icon(Icons.calendar_month_outlined, size: 20),
               children: [
@@ -1471,8 +1890,10 @@ class Companion extends StatelessWidget {
       child: ExcludeSemantics(
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: AppColors.accentSoft,
-            borderRadius: BorderRadius.circular(16),
+            color: Theme.of(context).colorScheme.primaryContainer,
+            borderRadius: BorderRadius.circular(
+              signalOriginal(context) ? 0 : 16,
+            ),
           ),
           child: Padding(
             padding: const EdgeInsets.all(16),
@@ -1568,7 +1989,7 @@ class ConflictOption extends StatelessWidget {
       if (version.kind == 'expected') ...[
         d['confirmed'] == false
             ? 'Предварительная оценка'
-            : 'Подтверждено для горизонта покупки',
+            : 'Учитывать при покупках',
         if (d['closed'] == true) 'Ожидание закрыто',
         if (d['suppressed'] == true) 'Исключено из расчёта',
         if (d['manual'] == true) 'Ручная правка',
@@ -1633,7 +2054,7 @@ class BufferPanel extends StatelessWidget {
             value: (b.bufferFunded(now) / b.bufferTarget).clamp(0, 1),
             minHeight: 5,
             borderRadius: BorderRadius.circular(4),
-            backgroundColor: AppColors.border,
+            backgroundColor: Theme.of(context).colorScheme.outlineVariant,
           ),
           if (b.bufferGoal != null)
             Text(
@@ -1658,7 +2079,7 @@ class BufferPanel extends StatelessWidget {
               message: 'Не хватает ${dashboardMoney(broken.missing!)}',
               warning: true,
             ),
-          ExpansionTile(
+          SignalDisclosure(
             title: const Text('Прогноз подушки по дням'),
             leading: const Icon(Icons.calendar_month_outlined, size: 20),
             children: [
@@ -1691,7 +2112,7 @@ class BufferPanel extends StatelessWidget {
             [
               FieldSpec(
                 'buffer-target',
-                'Защищённая сумма, RUB (0 — отключить)',
+                'Подушка, ₽ (0 — отключить)',
                 value: b.bufferTarget.toStringAsFixedKopecks(),
                 numeric: true,
               ),

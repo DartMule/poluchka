@@ -1,230 +1,12 @@
 import 'package:flutter/material.dart';
-
-// Светлая основа, сиреневый акцент и спокойные нейтральные поверхности.
-abstract final class AppColors {
-  static const canvas = Color(0xFFFFFFFF);
-  static const surface = Colors.white;
-  static const ink = Color(0xFF17171C);
-  static const muted = Color(0xFF70707D);
-  static const accent = Color(0xFF7560D5);
-  static const accentSoft = Color(0xFFEEE9FC);
-  static const border = Color(0xFFEAEAF0);
-  static const error = Color(0xFFAE3D32);
-}
+import 'package:signal_ui/signal_ui.dart';
+export 'package:signal_ui/signal_ui.dart';
 
 abstract final class AppSpace {
   static const small = 8.0;
   static const medium = 16.0;
   static const large = 24.0;
   static const page = 32.0;
-  static const radius = 20.0;
-}
-
-abstract final class PoluchkaTheme {
-  static ThemeData get light {
-    final scheme = ColorScheme.fromSeed(seedColor: AppColors.accent).copyWith(
-      primary: AppColors.accent,
-      onPrimary: Colors.white,
-      primaryContainer: AppColors.accentSoft,
-      onPrimaryContainer: AppColors.ink,
-      surface: AppColors.surface,
-      onSurface: AppColors.ink,
-      onSurfaceVariant: AppColors.muted,
-      outline: AppColors.muted,
-      outlineVariant: AppColors.border,
-      error: AppColors.error,
-      surfaceTint: Colors.transparent,
-    );
-    final base = ThemeData(useMaterial3: true, colorScheme: scheme);
-    final text = base.textTheme
-        .apply(bodyColor: AppColors.ink, displayColor: AppColors.ink)
-        .copyWith(
-          headlineLarge: const TextStyle(
-            color: AppColors.ink,
-            fontSize: 36,
-            height: 1.15,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -1.2,
-          ),
-          headlineMedium: const TextStyle(
-            color: AppColors.ink,
-            fontSize: 28,
-            height: 1.2,
-            fontWeight: FontWeight.w700,
-            letterSpacing: -.7,
-          ),
-          titleLarge: const TextStyle(
-            color: AppColors.ink,
-            fontSize: 20,
-            height: 1.3,
-            fontWeight: FontWeight.w600,
-          ),
-          titleMedium: const TextStyle(
-            color: AppColors.ink,
-            fontSize: 16,
-            height: 1.4,
-            fontWeight: FontWeight.w600,
-          ),
-          bodyLarge: const TextStyle(
-            color: AppColors.ink,
-            fontSize: 16,
-            height: 1.5,
-          ),
-          bodyMedium: const TextStyle(
-            color: AppColors.ink,
-            fontSize: 14,
-            height: 1.5,
-          ),
-          bodySmall: const TextStyle(
-            fontSize: 12,
-            height: 1.5,
-            color: AppColors.muted,
-          ),
-        );
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(12),
-    );
-    return base.copyWith(
-      scaffoldBackgroundColor: AppColors.canvas,
-      textTheme: text,
-      appBarTheme: AppBarTheme(
-        backgroundColor: AppColors.canvas,
-        foregroundColor: AppColors.ink,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        centerTitle: false,
-        titleSpacing: AppSpace.large,
-        titleTextStyle: text.titleLarge,
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: AppColors.surface,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: 18,
-        ),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: AppColors.accent, width: 2),
-        ),
-        labelStyle: const TextStyle(color: AppColors.muted),
-        floatingLabelStyle: const TextStyle(color: AppColors.accent),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          minimumSize: const Size(48, 52),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          shape: shape,
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-          backgroundColor: AppColors.surface,
-          side: const BorderSide(color: AppColors.border),
-          shape: shape,
-        ),
-      ),
-      textButtonTheme: TextButtonThemeData(
-        style: TextButton.styleFrom(
-          minimumSize: const Size(48, 48),
-          shape: shape,
-        ),
-      ),
-      cardTheme: CardThemeData(
-        color: AppColors.surface,
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppSpace.radius),
-          side: const BorderSide(color: AppColors.border),
-        ),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: AppColors.canvas,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        titleTextStyle: text.titleLarge,
-        contentTextStyle: text.bodyMedium,
-        actionsPadding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
-      ),
-      listTileTheme: ListTileThemeData(
-        tileColor: AppColors.surface,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-        iconColor: AppColors.accent,
-        titleTextStyle: text.titleMedium,
-        subtitleTextStyle: text.bodySmall,
-      ),
-      expansionTileTheme: const ExpansionTileThemeData(
-        backgroundColor: AppColors.surface,
-        collapsedBackgroundColor: AppColors.surface,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
-        ),
-        collapsedShape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
-        ),
-        childrenPadding: EdgeInsets.all(16),
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: AppColors.surface,
-        indicatorColor: Colors.transparent,
-        iconTheme: WidgetStateProperty.resolveWith(
-          (states) => IconThemeData(
-            color: states.contains(WidgetState.selected)
-                ? AppColors.accent
-                : AppColors.muted,
-            size: 24,
-          ),
-        ),
-        elevation: 0,
-        height: 76,
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => text.labelSmall?.copyWith(
-            color: states.contains(WidgetState.selected)
-                ? AppColors.accent
-                : AppColors.muted,
-          ),
-        ),
-      ),
-      navigationRailTheme: const NavigationRailThemeData(
-        backgroundColor: AppColors.canvas,
-        indicatorColor: AppColors.accentSoft,
-        selectedIconTheme: IconThemeData(color: AppColors.accent),
-        selectedLabelTextStyle: TextStyle(
-          color: AppColors.ink,
-          fontWeight: FontWeight.w600,
-        ),
-        unselectedLabelTextStyle: TextStyle(color: AppColors.muted),
-      ),
-      chipTheme: base.chipTheme.copyWith(
-        backgroundColor: AppColors.accentSoft,
-        side: BorderSide.none,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        labelStyle: text.bodySmall?.copyWith(color: AppColors.ink),
-      ),
-      dividerTheme: const DividerThemeData(
-        color: AppColors.border,
-        space: 32,
-        thickness: 1,
-      ),
-      snackBarTheme: SnackBarThemeData(
-        backgroundColor: AppColors.ink,
-        behavior: SnackBarBehavior.floating,
-        shape: shape,
-      ),
-    );
-  }
 }
 
 const mainPages = [0, 1, 2, 4];
@@ -257,13 +39,13 @@ const appDestinations = [
   (
     icon: Icons.favorite_outline,
     label: 'Обзор',
-    title: 'Время для себя',
+    title: 'Итоги недели',
     subtitle: 'Небольшой обзор, чтобы двигаться дальше спокойно.',
   ),
   (
     icon: Icons.settings_outlined,
     label: 'Настройки',
-    title: 'Как вам удобно',
+    title: 'Параметры приложения',
     subtitle: 'Напоминания, данные и синхронизация.',
   ),
   (
@@ -280,16 +62,17 @@ class AppMark extends StatelessWidget {
   Widget build(BuildContext context) => Align(
     alignment: Alignment.centerLeft,
     child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: AppColors.accentSoft,
-        borderRadius: BorderRadius.circular(18),
+      decoration: signalPlate(
+        context,
+        Theme.of(context).colorScheme.primaryContainer,
+        18,
       ),
-      child: const Padding(
-        padding: EdgeInsets.all(16),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
         child: Icon(
           Icons.account_balance_wallet_outlined,
           size: 32,
-          color: AppColors.accent,
+          color: Theme.of(context).colorScheme.primary,
         ),
       ),
     ),
@@ -300,22 +83,43 @@ class PageHeading extends StatelessWidget {
   final String title, subtitle;
   const PageHeading({super.key, required this.title, required this.subtitle});
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 8,
-      children: [
-        Text(title, style: Theme.of(context).textTheme.headlineLarge),
-        Text(
-          subtitle,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(color: AppColors.muted),
-        ),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    if (signalOriginal(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 6,
+        children: [
+          SignalHeading(title: title),
+          if (MediaQuery.sizeOf(context).width >= 600)
+            Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      );
+    }
+    if (MediaQuery.sizeOf(context).width < 600) {
+      return Text(
+        title,
+        style: Theme.of(
+          context,
+        ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.headlineLarge),
+          Text(
+            subtitle,
+            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class SectionHeading extends StatelessWidget {
@@ -332,9 +136,8 @@ class AppSection extends StatelessWidget {
   final Widget child;
   const AppSection({super.key, required this.child});
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(padding: const EdgeInsets.all(AppSpace.large), child: child),
-  );
+  Widget build(BuildContext context) =>
+      SignalPanel(padding: AppSpace.large, child: child);
 }
 
 class EmptyState extends StatelessWidget {
@@ -351,7 +154,7 @@ class EmptyState extends StatelessWidget {
     child: Column(
       spacing: 12,
       children: [
-        Icon(icon, size: 32, color: AppColors.accent),
+        Icon(icon, size: 32, color: Theme.of(context).colorScheme.primary),
         Text(
           title,
           textAlign: TextAlign.center,
@@ -360,9 +163,9 @@ class EmptyState extends StatelessWidget {
         Text(
           message,
           textAlign: TextAlign.center,
-          style: Theme.of(
-            context,
-          ).textTheme.bodyMedium?.copyWith(color: AppColors.muted),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
         ),
       ],
     ),
@@ -376,7 +179,10 @@ class ActionGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      final columns = constraints.maxWidth >= 560 ? 2 : 1;
+      final columns =
+          constraints.maxWidth >= MediaQuery.textScalerOf(context).scale(334)
+          ? 2
+          : 1;
       final width =
           (constraints.maxWidth - AppSpace.small * (columns - 1)) / columns;
       return Wrap(
@@ -455,15 +261,18 @@ class ContentSection extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 12,
     children: [
-      Row(
-        children: [
-          Icon(icon, size: 20, color: AppColors.accent),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(title, style: Theme.of(context).textTheme.titleLarge),
-          ),
-        ],
-      ),
+      if (signalOriginal(context))
+        SignalSectionTitle(title)
+      else
+        Row(
+          children: [
+            Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+            ),
+          ],
+        ),
       ...children,
     ],
   );
@@ -471,36 +280,65 @@ class ContentSection extends StatelessWidget {
 
 class MoneyMetric extends StatelessWidget {
   final String label, value;
-  final bool emphasized;
+  final bool emphasized, inline;
   const MoneyMetric({
     super.key,
     required this.label,
     required this.value,
     this.emphasized = false,
-  });
+  }) : inline = false;
+  const MoneyMetric.inline({
+    super.key,
+    required this.label,
+    required this.value,
+    this.emphasized = false,
+  }) : inline = true;
   @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: emphasized ? AppColors.accentSoft : const Color(0xFFF6F5F9),
-      borderRadius: BorderRadius.circular(16),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 6,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final metric = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 4,
+      children: [
+        if (signalOriginal(context) && inline)
           Text(
-            value,
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-              fontSize: 26,
-              color: emphasized ? AppColors.accent : AppColors.ink,
-              fontFeatures: const [FontFeature.tabularFigures()],
+            label.toUpperCase(),
+            style: theme.textTheme.labelMedium?.copyWith(
+              color: theme.colorScheme.primary,
+              letterSpacing: 1.05,
             ),
+          )
+        else if (signalOriginal(context))
+          SignalLabel(label)
+        else
+          Text(label, style: theme.textTheme.bodySmall),
+        Text(
+          value,
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.bold,
+            color: emphasized
+                ? theme.colorScheme.primary
+                : theme.colorScheme.onSurface,
+            shadows: emphasized ? SignalGlow.text(context) : null,
+            fontFeatures: const [FontFeature.tabularFigures()],
           ),
-        ],
-      ),
+        ),
+      ],
+    );
+    return inline ? metric : SignalPanel(child: metric);
+  }
+}
+
+class MetricPanel extends StatelessWidget {
+  const MetricPanel({super.key, required this.children});
+  final List<MoneyMetric> children;
+  @override
+  Widget build(BuildContext context) => SignalPanel(
+    child: Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      spacing: 16,
+      runSpacing: 12,
+      children: children,
     ),
   );
 }
@@ -511,6 +349,7 @@ class DetailRow extends StatelessWidget {
   final VoidCallback? onTap;
   final Widget? action;
   final bool cancelled;
+  final String? movement;
   const DetailRow({
     super.key,
     required this.icon,
@@ -520,30 +359,41 @@ class DetailRow extends StatelessWidget {
     this.onTap,
     this.action,
     this.cancelled = false,
+    this.movement,
   });
   @override
   Widget build(BuildContext context) => InkWell(
     onTap: onTap,
-    borderRadius: BorderRadius.circular(12),
+    borderRadius: BorderRadius.circular(signalOriginal(context) ? 0 : 12),
     child: Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+      padding: EdgeInsets.symmetric(vertical: signalOriginal(context) ? 8 : 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: AppColors.accentSoft,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(10),
-              child: Icon(
-                icon,
-                color: cancelled ? AppColors.muted : AppColors.accent,
-                size: 20,
+          if (signalOriginal(context))
+            SignalRowMark(
+              movement: movement,
+              cancelled: cancelled,
+              interactive: onTap != null,
+            )
+          else
+            DecoratedBox(
+              decoration: signalPlate(
+                context,
+                Theme.of(context).colorScheme.primaryContainer,
+                12,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Icon(
+                  icon,
+                  color: cancelled
+                      ? Theme.of(context).colorScheme.onSurfaceVariant
+                      : Theme.of(context).colorScheme.primary,
+                  size: 20,
+                ),
               ),
             ),
-          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -559,7 +409,11 @@ class DetailRow extends StatelessWidget {
                     Text(
                       value,
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: cancelled ? AppColors.muted : AppColors.ink,
+                        color: cancelled
+                            ? Theme.of(context).colorScheme.onSurfaceVariant
+                            : signalOriginal(context) && movement != null
+                            ? signalMovementColor(context, movement!)
+                            : Theme.of(context).colorScheme.onSurface,
                         decoration: cancelled
                             ? TextDecoration.lineThrough
                             : null,
@@ -600,9 +454,13 @@ class StatusNotice extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     liveRegion: true,
     child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: warning ? const Color(0xFFFBEDEA) : AppColors.accentSoft,
-        borderRadius: BorderRadius.circular(16),
+      decoration: signalPlate(
+        context,
+        warning
+            ? Theme.of(context).colorScheme.errorContainer
+            : Theme.of(context).colorScheme.primaryContainer,
+        16,
+        accent: warning ? Theme.of(context).colorScheme.error : null,
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -612,7 +470,9 @@ class StatusNotice extends StatelessWidget {
             Icon(
               warning ? Icons.info_outline : Icons.check_circle_outline,
               size: 20,
-              color: warning ? AppColors.error : AppColors.accent,
+              color: warning
+                  ? Theme.of(context).colorScheme.error
+                  : Theme.of(context).colorScheme.primary,
             ),
             const SizedBox(width: 10),
             Expanded(
@@ -651,13 +511,18 @@ class FormDialogTitle extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       DecoratedBox(
-        decoration: BoxDecoration(
-          color: AppColors.accentSoft,
-          borderRadius: BorderRadius.circular(12),
+        decoration: signalPlate(
+          context,
+          Theme.of(context).colorScheme.primaryContainer,
+          12,
         ),
         child: Padding(
           padding: const EdgeInsets.all(12),
-          child: Icon(icon, size: 24, color: AppColors.accent),
+          child: Icon(
+            icon,
+            size: 24,
+            color: Theme.of(context).colorScheme.primary,
+          ),
         ),
       ),
       const SizedBox(width: 12),
@@ -674,4 +539,107 @@ class FormDialogTitle extends StatelessWidget {
       ),
     ],
   );
+}
+
+class FormSelect extends StatelessWidget {
+  const FormSelect({
+    super.key,
+    required this.label,
+    required this.items,
+    required this.value,
+    required this.onChanged,
+    this.showStandardLabel = true,
+  });
+  final String label, value;
+  final bool showStandardLabel;
+  final Map<String, String> items;
+  final ValueChanged<String>? onChanged;
+  @override
+  Widget build(BuildContext context) {
+    if (signalOriginal(context)) {
+      return SignalSelect<String>(
+        label: label,
+        value: value,
+        items: items,
+        onChanged: onChanged,
+      );
+    }
+    return DropdownButtonFormField<String>(
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(labelText: showStandardLabel ? label : null),
+      items: [
+        for (final e in items.entries)
+          DropdownMenuItem(value: e.key, child: Text(e.value)),
+      ],
+      onChanged: onChanged == null
+          ? null
+          : (v) {
+              if (v != null) onChanged!(v);
+            },
+    );
+  }
+}
+
+Color signalMovementColor(BuildContext context, String movement) {
+  final scheme = Theme.of(context).colorScheme;
+  return switch (movement) {
+    'expense' => scheme.primary,
+    'income' || 'refund' || 'reimbursement' => scheme.secondary,
+    _ => scheme.onSurface,
+  };
+}
+
+class SignalRowMark extends StatelessWidget {
+  const SignalRowMark({
+    super.key,
+    this.movement,
+    this.cancelled = false,
+    this.interactive = true,
+  });
+  final String? movement;
+  final bool cancelled, interactive;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final ink = cancelled
+        ? colors.onSurfaceVariant
+        : movement == null
+        ? colors.primary
+        : signalMovementColor(context, movement!);
+    if (movement == null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: ColoredBox(
+          color: interactive ? ink : colors.outline,
+          child: const SizedBox(width: 4, height: 15),
+        ),
+      );
+    }
+    return ExcludeSemantics(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: ink),
+          color: ink.withValues(alpha: .09),
+        ),
+        child: SizedBox.square(
+          dimension: 30,
+          child: Center(
+            child: Icon(
+              cancelled
+                  ? Icons.close
+                  : switch (movement) {
+                      'expense' => Icons.remove,
+                      'transfer' => Icons.swap_horiz,
+                      'adjustment' => Icons.tune,
+                      _ => Icons.add,
+                    },
+              size: 19,
+              color: ink,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -7,6 +7,11 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  signal_ui:
+    path: ../packages/signal_ui
+  url_launcher: ^6.3.2
   path_provider: ^2.1.6
   file_selector: ^1.1.0
   flutter_secure_storage: ^10.3.1

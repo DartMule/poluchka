@@ -37,6 +37,14 @@ void main() {
         await repo.directory.create(recursive: true);
         await tester.pumpWidget(PoluchkaApp(repository: repo));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Настройки сервера'),
+          120,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Настройки сервера'));
+        await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const Key('server')), server);
         final mail = await api.post('/test-telegram-code', {
           'telegramId': telegramId,
@@ -99,7 +107,7 @@ void main() {
       await restarted.load();
       await tester.pumpWidget(PoluchkaApp(repository: restarted));
       await tester.pumpAndSettle();
-      expect(find.text('На счетах 900 ₽'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('total'))).data, '900 ₽');
       await openSection('Счета');
 
       expect(restarted.budget.records('account').length, 2);
@@ -165,11 +173,17 @@ void main() {
       final today = dateKey(DateTime.now()), month = monthKey(DateTime.now());
       await tap('Планы');
       await tap('Настроить месячный план');
-      await fill({
-        'month': month,
-        'total': '400',
-        'limits': 'Дом=200; Кафе=80; Еда=20',
-      });
+      await tester.enterText(find.byKey(const Key('total')), '400');
+      for (final (i, name, amount) in [
+        (0, 'Дом', '200'),
+        (1, 'Кафе', '80'),
+        (2, 'Еда', '20'),
+      ]) {
+        await tap('Добавить категорию');
+        await tester.enterText(find.byKey(Key('limit-name-$i')), name);
+        await tester.enterText(find.byKey(Key('limit-amount-$i')), amount);
+      }
+      await tap('Сохранить');
       expect(restarted.budget.remaining(month), anyOf(10000, 20000));
       await tap('Добавить ожидаемый доход');
       await fill({

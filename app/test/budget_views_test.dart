@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:poluchka_app/budget.dart';
 import 'package:poluchka_app/design_system.dart';
+import 'package:poluchka_app/dashboard.dart' show monthNames;
 import 'package:poluchka_app/main.dart';
 import 'package:poluchka_app/reminders.dart';
 import 'package:poluchka_app/repository.dart';
@@ -61,7 +62,7 @@ void main() {
       for (final page in [1, 2, 3, 4, 5, 6]) {
         await tester.pumpWidget(
           MaterialApp(
-            theme: PoluchkaTheme.light,
+            theme: SignalMode.original.theme,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
                 textScaler: TextScaler.linear(size.width < 400 ? 2 : 1),
@@ -106,6 +107,65 @@ void main() {
       }
     });
   }
+  testWidgets('выбор месяца и переход через границу года', (tester) async {
+    final repo = fixture();
+    addTearDown(repo.dispose);
+    final now = DateTime.now();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: BudgetPage(repository: repo, page: 1)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Сегодня'), findsOneWidget);
+    await tester.tap(find.text('${monthNames[now.month - 1]} ${now.year}'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Дек'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Следующий месяц'));
+    await tester.pumpAndSettle();
+    expect(find.text('Январь ${now.year + 1}'), findsOneWidget);
+    await tester.tap(find.byTooltip('Предыдущий месяц'));
+    await tester.pumpAndSettle();
+    expect(find.text('Декабрь ${now.year}'), findsOneWidget);
+  });
+
+  testWidgets(
+    'из проверки открывается заполненный расход, списание только после сохранения',
+    (tester) async {
+      final repo = fixture();
+      addTearDown(repo.dispose);
+      final total = repo.budget.total;
+      repo.budget.expected(500000, dateKey(DateTime.now()));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: BudgetPage(repository: repo, page: 3)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Результат проверки'), findsNothing);
+      await tester.enterText(
+        find.byKey(const Key('purchase-amount')),
+        '100,25',
+      );
+      await tester.tap(find.text('Кафе'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Проверить покупку'));
+      await tester.pumpAndSettle();
+      final record = find.text('Записать расход');
+      await tester.ensureVisible(record);
+      await tester.pumpAndSettle();
+      await tester.tap(record);
+      await tester.pumpAndSettle();
+      expect(repo.budget.total, total);
+      await tester.tap(find.text('Сохранить'));
+      await tester.pumpAndSettle();
+      expect(repo.budget.total, total - 10025);
+      expect(repo.budget.records('operation').last.data['category'], 'Кафе');
+      expect(find.byKey(const Key('purchase-result')), findsNothing);
+    },
+  );
+
   testWidgets(
     'проверка покупки не записывает расход, изменение ввода убирает старый результат',
     (tester) async {
@@ -116,7 +176,7 @@ void main() {
       final before = repo.budget.toJson().toString();
       await tester.pumpWidget(
         MaterialApp(
-          theme: PoluchkaTheme.light,
+          theme: SignalMode.original.theme,
           home: Scaffold(body: BudgetPage(repository: repo, page: 3)),
         ),
       );
@@ -153,7 +213,7 @@ void main() {
       final total = repo.budget.total;
       await tester.pumpWidget(
         MaterialApp(
-          theme: PoluchkaTheme.light,
+          theme: SignalMode.original.theme,
           home: Scaffold(
             body: ListenableBuilder(
               listenable: repo,
@@ -195,7 +255,7 @@ void main() {
       final total = repo.budget.total;
       await tester.pumpWidget(
         MaterialApp(
-          theme: PoluchkaTheme.light,
+          theme: SignalMode.original.theme,
           home: Scaffold(
             body: ListenableBuilder(
               listenable: repo,
@@ -228,7 +288,7 @@ void main() {
       repo.budget.settings({'animations': true});
       await tester.pumpWidget(
         MaterialApp(
-          theme: PoluchkaTheme.light,
+          theme: SignalMode.original.theme,
           home: Scaffold(
             body: ListenableBuilder(
               listenable: repo,

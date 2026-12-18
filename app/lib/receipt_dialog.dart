@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'entry_dialog.dart';
 import 'repository.dart';
 import 'design_system.dart';
 import 'dashboard.dart';
@@ -113,39 +114,32 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
         validAmounts = false;
       }
     }
-    return AlertDialog(
-      constraints: const BoxConstraints(maxWidth: 560),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
-      contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-      actionsPadding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
-      title: FormDialogTitle(
-        title: widget.type == 'refund'
-            ? 'Возврат покупки'
-            : 'Возмещение расходов',
-        icon: Icons.undo,
-        description:
-            'Укажите фактически полученные суммы по исходным расходам.',
-      ),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 16,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text('Ожидание без поступления задаётся в плане.'),
-              if (widget.type != 'refund' || amounts.isEmpty) ...[
-                KeyedSubtree(
-                  key: ValueKey(amounts.keys.join(',')),
-                  child: DropdownButtonFormField<String>(
+    final console = signalOriginal(context);
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 16,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (choices.isEmpty && amounts.isEmpty)
+          const Text('Сначала запишите расход, за который вернули деньги.')
+        else if (choices.isNotEmpty &&
+            (widget.type != 'refund' || amounts.isEmpty)) ...[
+          KeyedSubtree(
+            key: ValueKey(amounts.keys.join(',')),
+            child: console
+                ? SignalSelect<String>(
+                    key: const Key('source-expense'),
+                    label: 'Исходный расход',
+                    value: source,
+                    items: {for (final e in choices) e.entity: label(e.entity)},
+                    onChanged: busy ? null : (v) => setState(() => source = v),
+                  )
+                : DropdownButtonFormField<String>(
                     key: const Key('source-expense'),
                     initialValue: source,
                     isExpanded: true,
                     decoration: const InputDecoration(
                       filled: true,
-                      fillColor: Color(0xFFF8F7FA),
                       labelText: 'Исходный расход',
                     ),
                     items: [
@@ -163,168 +157,287 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                         ? null
                         : (value) => setState(() => source = value),
                   ),
-                ),
-                TextButton(
-                  onPressed: busy || source == null
-                      ? null
-                      : () => setState(() {
-                          final id = source!;
-                          final left =
-                              (budget.record(id).data['amount'] as int) -
-                              budget.credited(
-                                id,
-                                except: widget.operation?.entity,
-                              );
-                          amounts[id] = TextEditingController(
-                            text: (left > 0 ? left : 0)
-                                .toStringAsFixedKopecks(),
-                          );
-                          source = null;
-                        }),
-                  child: const Text('Добавить расход'),
-                ),
-              ],
-              for (final entry in amounts.entries)
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: Key('allocation:${entry.key}'),
-                        controller: entry.value,
-                        enabled: !busy,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: InputDecoration(
-                          filled: true,
-                          fillColor: AppColors.accentSoft,
-                          labelText: '${label(entry.key)}, ₽',
-                        ),
-                        onChanged: (_) => setState(() {}),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Убрать расход',
-                      onPressed: busy
-                          ? null
-                          : () {
-                              final controller = amounts.remove(entry.key)!;
-                              setState(() {});
-                              WidgetsBinding.instance.addPostFrameCallback(
-                                (_) => controller.dispose(),
-                              );
-                            },
-                      icon: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-              if (validAmounts)
-                MoneyMetric(
-                  label: 'Всего к зачислению',
-                  value: dashboardMoney(total),
-                  emphasized: true,
-                )
-              else
-                const StatusNotice(title: 'Проверьте суммы', warning: true),
-              DropdownButtonFormField<String>(
-                key: const Key('receipt-account'),
-                initialValue: account,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  filled: true,
-                  fillColor: Color(0xFFF8F7FA),
-                  labelText: 'Счёт поступления',
-                ),
-                items: [
-                  for (final e in budget.records('account'))
-                    DropdownMenuItem(
-                      value: e.entity,
-                      child: Text(e.data['name'] as String),
-                    ),
-                ],
-                onChanged: busy
-                    ? null
-                    : (value) => setState(() => account = value),
-              ),
-              TextField(
-                key: const Key('receipt-date'),
-                controller: date,
-                enabled: !busy,
-                decoration: const InputDecoration(
-                  filled: true,
-                  fillColor: Color(0xFFF8F7FA),
-                  labelText: 'Дата поступления, ГГГГ-ММ-ДД',
-                ),
-              ),
-              TextField(
-                key: const Key('receipt-note'),
-                controller: note,
-                minLines: 2,
-                maxLines: 3,
-                enabled: !busy,
-                decoration: const InputDecoration(
-                  filled: true,
-                  fillColor: Color(0xFFF8F7FA),
-                  labelText: 'Кто вернул деньги / заметка',
-                ),
-              ),
-              DropdownButtonFormField<String>(
-                key: const Key('receipt-expected'),
-                initialValue: expected,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  filled: true,
-                  fillColor: Color(0xFFF8F7FA),
-                  labelText: 'Связать с ожиданием',
-                ),
-                items: [
-                  const DropdownMenuItem(
-                    value: 'none',
-                    child: Text('Без связи'),
+          ),
+          TextButton(
+            onPressed: busy || source == null
+                ? null
+                : () => setState(() {
+                    final id = source!;
+                    final left =
+                        (budget.record(id).data['amount'] as int) -
+                        budget.credited(id, except: widget.operation?.entity);
+                    amounts[id] = TextEditingController(
+                      text: (left > 0 ? left : 0).toStringAsFixedKopecks(),
+                    );
+                    source = null;
+                  }),
+            child: const Text('Добавить расход'),
+          ),
+        ],
+        for (final entry in amounts.entries) ...[
+          if (console)
+            Text(
+              label(entry.key),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  style: console
+                      ? Theme.of(context).textTheme.headlineMedium?.copyWith(
+                          color: Theme.of(context).colorScheme.primary,
+                        )
+                      : null,
+                  key: Key('allocation:${entry.key}'),
+                  controller: entry.value,
+                  enabled: !busy,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
                   ),
-                  for (final e in budget.expectations)
-                    DropdownMenuItem(
-                      value: e.entity,
-                      child: Text(
-                        '${e.data['date']} · ${rub(e.data['amount'] as int)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                ],
-                onChanged: busy
-                    ? null
-                    : (value) => setState(() => expected = value ?? 'none'),
-              ),
-              if (error != null)
-                StatusNotice(
-                  key: const Key('receipt-error'),
-                  title: 'Не удалось сохранить',
-                  message: error,
-                  warning: true,
+                  decoration: InputDecoration(
+                    filled: true,
+                    fillColor: Theme.of(context).colorScheme.primaryContainer,
+                    labelText: console
+                        ? (widget.type == 'refund'
+                              ? 'Сумма возврата, ₽'
+                              : 'Возмещение, ₽')
+                        : '${label(entry.key)}, ₽',
+                  ),
+                  onChanged: (_) => setState(() {}),
                 ),
-              if (busy) const LinearProgressIndicator(),
+              ),
+              IconButton(
+                tooltip: 'Убрать расход',
+                onPressed: busy
+                    ? null
+                    : () {
+                        final controller = amounts.remove(entry.key)!;
+                        setState(() {});
+                        WidgetsBinding.instance.addPostFrameCallback(
+                          (_) => controller.dispose(),
+                        );
+                      },
+                icon: const Icon(Icons.close),
+              ),
             ],
           ),
-        ),
-      ),
-      actions: [
-        if (widget.operation != null)
-          TextButton(
-            onPressed: busy ? null : () => save(cancel: true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
-            child: const Text('Отменить запись'),
+        ],
+        if (amounts.isNotEmpty && validAmounts && console)
+          Row(
+            children: [
+              const Expanded(child: Text('К зачислению')),
+              Flexible(
+                child: Text(
+                  dashboardMoney(total),
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: Theme.of(context).colorScheme.secondary,
+                  ),
+                ),
+              ),
+            ],
+          )
+        else if (amounts.isNotEmpty && validAmounts)
+          MoneyMetric(
+            label: 'Всего к зачислению',
+            value: dashboardMoney(total),
+            emphasized: true,
+          )
+        else if (!validAmounts)
+          const StatusNotice(title: 'Проверьте суммы', warning: true),
+        if (console &&
+            budget.records('account').isNotEmpty &&
+            budget.records('account').length <= 3)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 6,
+            children: [
+              const SignalLabel('Счёт поступления'),
+              SignalOptions<String>(
+                key: const Key('receipt-account'),
+                items: {
+                  for (final e in budget.records('account'))
+                    e.entity: e.data['name'] as String,
+                },
+                value: account,
+                onChanged: busy ? null : (v) => setState(() => account = v),
+              ),
+            ],
+          )
+        else if (console)
+          SignalSelect<String>(
+            key: const Key('receipt-account'),
+            label: 'Счёт поступления',
+            value: account,
+            items: {
+              for (final e in budget.records('account'))
+                e.entity: e.data['name'] as String,
+            },
+            onChanged: busy ? null : (v) => setState(() => account = v),
+          )
+        else
+          DropdownButtonFormField<String>(
+            key: const Key('receipt-account'),
+            initialValue: account,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              filled: true,
+              labelText: 'Счёт поступления',
+            ),
+            items: [
+              for (final e in budget.records('account'))
+                DropdownMenuItem(
+                  value: e.entity,
+                  child: Text(e.data['name'] as String),
+                ),
+            ],
+            onChanged: busy ? null : (value) => setState(() => account = value),
           ),
+        SignalField(
+          label: 'Дата поступления',
+          child: TextField(
+            key: const Key('receipt-date'),
+            controller: date,
+            enabled: !busy,
+            decoration:
+                (console
+                        ? signalInput(context)
+                        : const InputDecoration(
+                            filled: true,
+                            labelText: 'Дата поступления',
+                          ))
+                    .copyWith(
+                      suffixIcon: DateButton(
+                        controller: date,
+                        enabled: !busy,
+                        onChanged: () => setState(() => error = null),
+                      ),
+                    ),
+          ),
+        ),
+        SignalField(
+          label: 'Кто вернул деньги / заметка',
+          child: TextField(
+            key: const Key('receipt-note'),
+            controller: note,
+            minLines: 2,
+            maxLines: 3,
+            enabled: !busy,
+            decoration: console
+                ? signalInput(context)
+                : const InputDecoration(
+                    filled: true,
+                    labelText: 'Кто вернул деньги / заметка',
+                  ),
+          ),
+        ),
+        if (budget.expectations.isNotEmpty || expected != 'none')
+          if (console)
+            SignalSelect<String>(
+              key: const Key('receipt-expected'),
+              label: 'Связать с ожиданием',
+              value: expected,
+              items: {
+                'none': 'Без связи',
+                for (final e in budget.expectations)
+                  e.entity:
+                      '${e.data['date']} · ${rub(e.data['amount'] as int)}',
+              },
+              onChanged: busy ? null : (v) => setState(() => expected = v),
+            )
+          else
+            DropdownButtonFormField<String>(
+              key: const Key('receipt-expected'),
+              initialValue: expected,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                filled: true,
+                labelText: 'Связать с ожиданием',
+              ),
+              items: [
+                const DropdownMenuItem(value: 'none', child: Text('Без связи')),
+                for (final e in budget.expectations)
+                  DropdownMenuItem(
+                    value: e.entity,
+                    child: Text(
+                      '${e.data['date']} · ${rub(e.data['amount'] as int)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: busy
+                  ? null
+                  : (value) => setState(() => expected = value ?? 'none'),
+            ),
+        if (error != null)
+          StatusNotice(
+            key: const Key('receipt-error'),
+            title: 'Не удалось сохранить',
+            message: error,
+            warning: true,
+          ),
+        if (busy) const LinearProgressIndicator(),
+      ],
+    );
+    final actions = <Widget>[
+      if (widget.operation != null)
+        TextButton(
+          onPressed: busy ? null : () => save(cancel: true),
+          style: TextButton.styleFrom(
+            foregroundColor: Theme.of(context).colorScheme.error,
+          ),
+          child: const Text('Отменить запись'),
+        ),
+      if (console) ...[
+        SignalDialogAction(
+          'Отмена',
+          onPressed: busy ? null : () => Navigator.pop(context),
+        ),
+        SignalDialogAction(
+          'Сохранить',
+          primary: true,
+          onPressed: busy || amounts.isEmpty ? null : save,
+        ),
+      ] else ...[
         TextButton(
           onPressed: busy ? null : () => Navigator.pop(context),
           child: const Text('Отмена'),
         ),
         FilledButton.icon(
-          onPressed: busy ? null : save,
+          onPressed: busy || amounts.isEmpty ? null : save,
           icon: const Icon(Icons.check, size: 18),
           label: const Text('Сохранить'),
         ),
       ],
+    ];
+    if (console) {
+      return SignalDialog(
+        title: widget.type == 'refund'
+            ? 'Возврат покупки'
+            : 'Возмещение расходов',
+        content: content,
+        actions: actions,
+      );
+    }
+    return AlertDialog(
+      constraints: const BoxConstraints(maxWidth: 560),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      titlePadding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+      contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+      actionsPadding: const EdgeInsets.fromLTRB(24, 12, 24, 24),
+      title: FormDialogTitle(
+        title: widget.type == 'refund'
+            ? 'Возврат покупки'
+            : 'Возмещение расходов',
+        icon: Icons.undo,
+        description: 'Выберите расход и укажите, сколько вернули.',
+      ),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(child: content),
+      ),
+      actions: actions,
     );
   }
 }

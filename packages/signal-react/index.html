@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signal UI · Получка</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="demo.css">
+<style>
+body { margin: 0 }
+main { max-width: 1000px; margin: auto; padding: 28px 16px; display: grid; gap: 18px }
+header, nav, .line { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px }
+header { padding-bottom: 20px; border-bottom: 1px solid var(--signal-border) }
+h1 { margin: 0; letter-spacing: -.05em }
+.columns { display:grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap:18px; align-items:start }
+.stack, section, form, .item { display:grid; gap:16px; min-width:0 }
+.item { gap:8px }
+small { opacity:.78 }
+label input { margin-top:6px }
+@media (max-width: 760px) {
+  .columns { grid-template-columns:minmax(0,1fr) }
+  .stack { display:contents }
+  .stack:first-child section:last-child { order:1 }
+  nav small { display:none }
+  main { padding:16px 12px }
+}
+</style>
+<div id="demo"></div>
+<script src="demo.js"></script>
+</html>

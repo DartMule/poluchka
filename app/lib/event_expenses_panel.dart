@@ -14,6 +14,7 @@ class EventExpensesPanel extends StatefulWidget {
 class _EventExpensesPanelState extends State<EventExpensesPanel> {
   Budget get b => widget.repository.budget;
   String? selected;
+  bool showHelp = false;
   Map<String, String> get events => {
     for (final e in b.records('incomeAbsence', includeCancelled: true))
       e.entity:
@@ -63,10 +64,11 @@ class _EventExpensesPanelState extends State<EventExpensesPanel> {
     'Расход события',
     [
       const FieldSpec('event-name', 'Название / категория'),
-      const FieldSpec('event-amount', 'Сумма, RUB', numeric: true),
+      const FieldSpec('event-amount', 'Сумма, ₽', numeric: true),
       FieldSpec(
         'event-date',
-        'Дата, ГГГГ-ММ-ДД',
+        'Дата',
+        isDate: true,
         value: dateKey(DateTime.now()),
       ),
       FieldSpec(
@@ -94,11 +96,12 @@ class _EventExpensesPanelState extends State<EventExpensesPanel> {
     context,
     'Ожидаемая компенсация',
     [
-      const FieldSpec('event-payer', 'Работодатель / страховая / плательщик'),
-      const FieldSpec('event-amount', 'Сумма, RUB', numeric: true),
+      const FieldSpec('event-payer', 'Кто компенсирует'),
+      const FieldSpec('event-amount', 'Сумма, ₽', numeric: true),
       FieldSpec(
         'event-date',
-        'Дата, ГГГГ-ММ-ДД',
+        'Дата',
+        isDate: true,
         value: dateKey(DateTime.now()),
       ),
       const FieldSpec(
@@ -127,22 +130,48 @@ class _EventExpensesPanelState extends State<EventExpensesPanel> {
       children: [
         const Divider(),
         const SectionHeading('Расходы отпуска и болезни'),
-        DropdownButtonFormField<String>(
+        FormSelect(
           key: ValueKey('event:$event'),
-          initialValue: event,
-          isExpanded: true,
-          items: [
-            for (final e in events.entries)
-              DropdownMenuItem(value: e.key, child: Text(e.value)),
-          ],
+          label: 'Событие',
+          showStandardLabel: false,
+          value: event,
+          items: events,
           onChanged: (v) => setState(() => selected = v),
         ),
-        Text(
-          'План ${rub(costs.plan)} · факт ${rub(costs.actual)} · возвраты/возмещения расходов ${rub(costs.refunded)} · другие полученные компенсации ${rub(costs.compensationReceived)}\nОсталось оплатить ${rub(costs.remaining)} · резервы целей ${rub(costs.reserves)}',
-        ),
-        const Text(
-          'Ожидания не увеличивают деньги. Факт расхода привязывается без повторной записи. Отмена события сохраняет обязательства: оплату и компенсации нужно отдельно отменить или перенести. Для полученной компенсации используйте «Возмещение» и связь с ожиданием.',
-        ),
+        if (signalOriginal(context)) ...[
+          for (final row in [
+            ('По плану', costs.plan),
+            ('Потрачено', costs.actual),
+            ('Возвраты и возмещения', costs.refunded),
+            ('Другие компенсации', costs.compensationReceived),
+            ('В резерве целей', costs.reserves),
+            ('Осталось оплатить', costs.remaining),
+          ])
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(child: Text(row.$1)),
+                Flexible(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      rub(row.$2),
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ] else
+          Text(
+            'План ${rub(costs.plan)} · факт ${rub(costs.actual)} · возвраты/возмещения расходов ${rub(costs.refunded)} · другие полученные компенсации ${rub(costs.compensationReceived)}\nОсталось оплатить ${rub(costs.remaining)} · резервы целей ${rub(costs.reserves)}',
+          ),
+        if (!signalOriginal(context))
+          const Text(
+            'Ожидания не увеличивают деньги. Факт расхода привязывается без повторной записи. Отмена события сохраняет обязательства: оплату и компенсации нужно отдельно отменить или перенести. Для полученной компенсации используйте «Возмещение» и связь с ожиданием.',
+          ),
         for (final p in costs.planned)
           Text(
             '${p['name']} · ${p['date']} · ${rub(p['amount'] as int)} · ${p['paid'] == true ? 'оплачено' : 'ожидается оплата'}',
@@ -159,9 +188,19 @@ class _EventExpensesPanelState extends State<EventExpensesPanel> {
           Text(
             'Выплата за событие ${e.data['date']} · ${rub(e.data['amount'] as int)} · ${b.expectedStatus(e, DateTime.now())}',
           ),
-        const Text(
-          'Уменьшение зарплаты и премий показано в предпросмотре доходов по правилам источника.',
-        ),
+        if (signalOriginal(context)) ...[
+          SignalDialogAction(
+            showHelp ? 'Скрыть пояснение' : 'Как учитывать расходы',
+            onPressed: () => setState(() => showHelp = !showHelp),
+          ),
+          if (showHelp)
+            const Text(
+              'Привяжите уже записанный расход, чтобы не списать деньги дважды. Ожидаемые компенсации не увеличивают баланс. Когда деньги поступят, выберите «Возмещение» и свяжите его с ожиданием.\n\nПри отмене события отдельно отмените или перенесите оплату и компенсации. Изменения зарплаты и премий видны в предпросмотре доходов.',
+            ),
+        ] else
+          const Text(
+            'Уменьшение зарплаты и премий показано в предпросмотре доходов по правилам источника.',
+          ),
         OutlinedButton(
           onPressed: planned,
           child: const Text('Добавить плановый расход события'),

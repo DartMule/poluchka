@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'budget_views.dart' show chooseMonth;
 import 'design_system.dart';
 import 'repository.dart';
 import 'entry_dialog.dart';
@@ -42,12 +43,14 @@ class _IncomePanelState extends State<IncomePanel> {
       ),
       FieldSpec(
         'source-start',
-        'Начало работы, ГГГГ-ММ-ДД (пусто — без границы)',
+        'Начало работы',
+        isDate: true,
         value: item?.data['start'] as String? ?? '',
       ),
       FieldSpec(
         'source-end',
-        'Окончание работы включительно (пусто — продолжается)',
+        'Последний день работы',
+        isDate: true,
         value: item?.data['end'] as String? ?? '',
       ),
     ],
@@ -80,14 +83,10 @@ class _IncomePanelState extends State<IncomePanel> {
           value: target,
           choices: incomeTargets,
         ),
-      FieldSpec(
-        'rule-from',
-        'Действует с даты; зарплата — по выбранному делению, ГГГГ-ММ-ДД',
-        value: rule.from,
-      ),
+      FieldSpec('rule-from', 'Действует с', isDate: true, value: rule.from),
       FieldSpec(
         'rule-proration',
-        'Зарплата: деление месяца по датам условий',
+        'Деление месяца для зарплаты',
         value: rule.proration,
         choices: const {
           'period': 'Только с начала периода',
@@ -103,7 +102,7 @@ class _IncomePanelState extends State<IncomePanel> {
       ),
       FieldSpec(
         'rule-employment',
-        'Премия: учитывать неполный период работы',
+        'Премия за неполный период',
         value: rule.prorateEmployment ? 'yes' : 'no',
         choices: const {
           'no': 'Не уменьшать за неполный период',
@@ -112,7 +111,7 @@ class _IncomePanelState extends State<IncomePanel> {
       ),
       FieldSpec(
         'rule-employment-calendar',
-        'Премия: календарь неполного периода',
+        'Календарь для премии',
         value: rule.employmentCalendar,
         choices: const {
           'calendar': 'Календарные дни',
@@ -228,6 +227,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-mode',
           '${absenceTypes[type]}: влияние',
+          detail: true,
           value: (rule.effects[type] ?? const IncomeEffect()).mode,
           choices: const {
             'none': 'Не влияет',
@@ -238,6 +238,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-basis',
           '${absenceTypes[type]}: база поправки',
+          detail: true,
           value: (rule.effects[type] ?? const IncomeEffect()).basis,
           choices: const {
             'gross': 'К заданной исходной базе',
@@ -247,6 +248,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-calendar',
           '${absenceTypes[type]}: какие дни учитывать',
+          detail: true,
           value: (rule.effects[type] ?? const IncomeEffect()).calendar,
           choices: const {
             'working': 'Рабочие по заданному календарю',
@@ -256,6 +258,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-rate',
           '${absenceTypes[type]}: доля уменьшения, %',
+          detail: true,
           value: (rule.effects[type] ?? const IncomeEffect()).rate
               .toStringAsFixedKopecks(),
           numeric: true,
@@ -263,6 +266,7 @@ class _IncomePanelState extends State<IncomePanel> {
         FieldSpec(
           '$type-amount',
           '${absenceTypes[type]}: ручная поправка, RUB (+/−)',
+          detail: true,
           value: (rule.effects[type] ?? const IncomeEffect()).amount
               .toStringAsFixedKopecks(),
           numeric: true,
@@ -331,12 +335,14 @@ class _IncomePanelState extends State<IncomePanel> {
           ),
         );
       }),
+      detailsLabel: 'Как учитывать отсутствие',
+      icon: Icons.calculate_outlined,
     );
   }
 
   Future<void> editAbsence([Revision? item]) => edit(
     context,
-    'Период отсутствия для расчёта',
+    'Период отсутствия',
     [
       if (item == null)
         FieldSpec(
@@ -353,12 +359,14 @@ class _IncomePanelState extends State<IncomePanel> {
       ),
       FieldSpec(
         'absence-start',
-        'Первый день, ГГГГ-ММ-ДД',
+        'Первый день',
+        isDate: true,
         value: item?.data['start'] as String? ?? dateKey(DateTime.now()),
       ),
       FieldSpec(
         'absence-end',
         'Последний день включительно',
+        isDate: true,
         value: item?.data['end'] as String? ?? dateKey(DateTime.now()),
       ),
       FieldSpec(
@@ -383,7 +391,8 @@ class _IncomePanelState extends State<IncomePanel> {
       ),
       FieldSpec(
         'benefit-date',
-        'Отдельная дата выплаты, ГГГГ-ММ-ДД',
+        'Дата выплаты',
+        isDate: true,
         value:
             (item?.data['benefit'] as Map?)?['date'] as String? ??
             dateKey(DateTime.now()),
@@ -416,6 +425,7 @@ class _IncomePanelState extends State<IncomePanel> {
       FieldSpec(
         'benefit-rate',
         'Доля оплаты дневной базы, %',
+        detail: true,
         value: ((item?.data['benefit'] as Map?)?['rate'] as int? ?? 10000)
             .toStringAsFixedKopecks(),
         numeric: true,
@@ -423,6 +433,7 @@ class _IncomePanelState extends State<IncomePanel> {
       FieldSpec(
         'benefit-min',
         'Минимум итоговой оценки, RUB',
+        detail: true,
         value: ((item?.data['benefit'] as Map?)?['minimum'] as int? ?? 0)
             .toStringAsFixedKopecks(),
         numeric: true,
@@ -430,6 +441,7 @@ class _IncomePanelState extends State<IncomePanel> {
       FieldSpec(
         'benefit-max',
         'Максимум итоговой оценки, RUB',
+        detail: true,
         value: ((item?.data['benefit'] as Map?)?['maximum'] as int? ?? maxMoney)
             .toStringAsFixedKopecks(),
         numeric: true,
@@ -437,6 +449,7 @@ class _IncomePanelState extends State<IncomePanel> {
       FieldSpec(
         'benefit-parts',
         'Части: дата=RUB; дата=RUB (0 последней — остаток); пусто — одна выплата',
+        detail: true,
         value: [
           for (final part
               in (item?.data['benefit'] as Map?)?['parts'] as List? ?? [])
@@ -493,6 +506,8 @@ class _IncomePanelState extends State<IncomePanel> {
         ),
       );
     }),
+    detailsLabel: 'Ставка, границы и части выплаты',
+    icon: Icons.event_busy_outlined,
   );
 
   @override
@@ -514,15 +529,11 @@ class _IncomePanelState extends State<IncomePanel> {
         child: const Text('Добавить источник дохода'),
       ),
       if (sources.isNotEmpty) ...[
-        DropdownButtonFormField<String>(
+        FormSelect(
           key: ValueKey('income-source:$source'),
-          initialValue: source,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Источник для расчёта'),
-          items: [
-            for (final e in sources.entries)
-              DropdownMenuItem(value: e.key, child: Text(e.value)),
-          ],
+          label: 'Источник для расчёта',
+          value: source,
+          items: sources,
           onChanged: busy
               ? null
               : (value) => setState(() {
@@ -530,19 +541,15 @@ class _IncomePanelState extends State<IncomePanel> {
                   preview = null;
                 }),
         ),
-        DropdownButtonFormField<String>(
+        FormSelect(
           key: const Key('income-target'),
-          initialValue: target,
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Вид выплаты'),
-          items: [
-            for (final e in incomeTargets.entries)
-              DropdownMenuItem(value: e.key, child: Text(e.value)),
-          ],
+          label: 'Вид выплаты',
+          value: target,
+          items: incomeTargets,
           onChanged: busy
               ? null
               : (value) => setState(() {
-                  target = value!;
+                  target = value;
                   preview = null;
                 }),
         ),
@@ -584,14 +591,42 @@ class _IncomePanelState extends State<IncomePanel> {
           onPressed: busy ? null : editAbsence,
           child: const Text('Добавить период отсутствия'),
         ),
-        TextField(
-          key: const Key('income-month'),
-          controller: month,
-          enabled: !busy,
-          decoration: const InputDecoration(
-            labelText: 'Месяц в расчётном периоде, ГГГГ-ММ',
+        SignalField(
+          label: 'Расчётный месяц',
+          child: TextField(
+            key: const Key('income-month'),
+            controller: month,
+            enabled: !busy,
+            decoration: signalOriginal(context)
+                ? signalInput(
+                    context,
+                    hint: 'ГГГГ-ММ',
+                    suffixIcon: IconButton(
+                      tooltip: 'Выбрать месяц',
+                      icon: const Icon(Icons.calendar_month_outlined),
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              FocusScope.of(context).unfocus();
+                              final picked = await chooseMonth(
+                                context,
+                                DateTime.tryParse('${month.text.trim()}-01') ??
+                                    DateTime.now(),
+                              );
+                              if (mounted && picked != null) {
+                                setState(() {
+                                  month.text = picked;
+                                  preview = null;
+                                });
+                              }
+                            },
+                    ),
+                  )
+                : const InputDecoration(
+                    labelText: 'Месяц в расчётном периоде, ГГГГ-ММ',
+                  ),
+            onChanged: (_) => setState(() => preview = null),
           ),
-          onChanged: (_) => setState(() => preview = null),
         ),
         OutlinedButton(
           onPressed: busy

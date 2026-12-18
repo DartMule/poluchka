@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:poluchka_app/budget.dart';
 import 'package:poluchka_app/design_system.dart';
 import 'package:poluchka_app/main.dart';
+import 'package:poluchka_app/plan_dialog.dart';
 import 'package:poluchka_app/repository.dart';
 
 class _MemoryRepository extends Repository {
@@ -19,6 +20,165 @@ class _MemoryRepository extends Repository {
 }
 
 void main() {
+  testWidgets(
+    'Original: выбор счёта можно отменить без потери введённой суммы',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Map<String, String>? saved;
+      await tester.pumpWidget(
+        SignalScreen(
+          style: (mode: SignalMode.original, fx: false),
+          onChanged: (_) {},
+          child: MaterialApp(
+            theme: SignalMode.original.theme,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => edit(
+                    context,
+                    'Перевод',
+                    const [
+                      FieldSpec(
+                        'amount',
+                        'Сумма, ₽',
+                        numeric: true,
+                        prominent: true,
+                      ),
+                      FieldSpec(
+                        'account',
+                        'Счёт',
+                        value: 'card',
+                        choices: {'card': 'Карта', 'wallet': 'Кошелёк'},
+                      ),
+                    ],
+                    (data) async {
+                      saved = data;
+                    },
+                  ),
+                  child: const Text('Открыть'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(String text) async {
+        await tester.tap(find.text(text).last);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Открыть');
+      expect(find.byType(SignalDialog), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('amount')), '50');
+      await tap('Карта');
+      await tap('Отмена');
+      await tap('Карта');
+      await tap('Кошелёк');
+      await tap('Сохранить');
+      expect(saved, {'account': 'wallet', 'amount': '50'});
+    },
+  );
+
+  testWidgets('лимиты проверяются до сохранения, строки можно удалять', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 812));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repo = _MemoryRepository();
+    addTearDown(repo.dispose);
+    final month = monthKey(DateTime.now());
+    repo.budget.plan(month, 500000, {'Кафе': 100000});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: BudgetPage(repository: repo, page: 2)),
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tap(find.text('Настроить месячный план'));
+    await tap(find.text('Добавить категорию'));
+    await tester.enterText(find.byKey(const Key('limit-name-1')), ' Кафе ');
+    await tester.enterText(find.byKey(const Key('limit-amount-1')), '4500,25');
+    await tap(find.text('Сохранить'));
+    expect(find.textContaining('уже есть'), findsOneWidget);
+    await tester.enterText(find.byKey(const Key('limit-name-1')), 'Еда');
+    await tap(find.text('Сохранить'));
+    expect(find.textContaining('Сверх плана'), findsOneWidget);
+    expect(repo.budget.limits(month), {'Кафе': 100000});
+    await tap(find.byTooltip('Убрать лимит').first);
+    await tap(find.text('Сохранить'));
+    expect(repo.budget.limits(month), {'Еда': 450025});
+  });
+
+  testWidgets('подсказки дохода не содержат категории расходов', (
+    tester,
+  ) async {
+    final repo = _MemoryRepository();
+    addTearDown(repo.dispose);
+    final card = repo.budget.account('Карта', 100000);
+    repo.budget.operation(
+      'expense',
+      card,
+      1000,
+      dateKey(DateTime.now()),
+      category: 'Кафе',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: BudgetPage(repository: repo, page: 6)),
+      ),
+    );
+    await tester.ensureVisible(find.text('Записать доход'));
+    await tester.tap(find.text('Записать доход'));
+    await tester.pumpAndSettle();
+    expect(find.text('Кафе'), findsNothing);
+    await tester.tap(find.text('Зарплата'));
+    await tester.enterText(find.byKey(const Key('amount')), '500,10');
+    await tester.tap(find.text('Сохранить'));
+    await tester.pumpAndSettle();
+    expect(repo.budget.total, 149010);
+    expect(repo.budget.records('operation').last.data['category'], 'Зарплата');
+  });
+  testWidgets('лимиты на узком экране с клавиатурой и крупным текстом', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 740));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final repo = _MemoryRepository();
+    addTearDown(repo.dispose);
+    final month = monthKey(DateTime.now());
+    repo.budget.plan(month, 500000, {'Кафе': 100000});
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: SignalMode.original.theme,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(2),
+            viewInsets: const EdgeInsets.only(bottom: 240),
+          ),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: PlanDialog(month: month, repository: repo),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.byKey(const Key('limit-amount-0'))).dy,
+      greaterThan(
+        tester.getBottomLeft(find.byKey(const Key('limit-name-0'))).dy,
+      ),
+    );
+    expect(find.text('Сохранить').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   for (final width in [320.0, 1280.0]) {
     for (final title in ['Расход', 'Доход', 'Новый счёт']) {
       testWidgets('$title: узкое окно с клавиатурой и десктоп, ширина $width', (
@@ -28,7 +188,7 @@ void main() {
         addTearDown(() => tester.binding.setSurfaceSize(null));
         await tester.pumpWidget(
           MaterialApp(
-            theme: PoluchkaTheme.light,
+            theme: SignalMode.original.theme,
             builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
                 textScaler: TextScaler.linear(width < 400 ? 2 : 1),
@@ -97,7 +257,7 @@ void main() {
       var calls = 0;
       await tester.pumpWidget(
         MaterialApp(
-          theme: PoluchkaTheme.light,
+          theme: SignalMode.original.theme,
           home: Builder(
             builder: (context) => Scaffold(
               body: TextButton(
@@ -157,7 +317,7 @@ void main() {
       Future<void> page(int value) async {
         await tester.pumpWidget(
           MaterialApp(
-            theme: PoluchkaTheme.light,
+            theme: SignalMode.original.theme,
             home: Scaffold(
               body: ListenableBuilder(
                 listenable: repo,
