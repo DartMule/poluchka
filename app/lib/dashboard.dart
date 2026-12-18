@@ -153,6 +153,7 @@ class BudgetDashboard extends StatelessWidget {
       builder: (context, constraints) {
         final desktop = constraints.maxWidth >= dashboardBreakpoint;
         final balance = SignalPanel(
+          highlight: true,
           child: Column(
             key: const Key('dashboard-balance'),
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -341,18 +342,24 @@ class BudgetDashboard extends StatelessWidget {
                 limit: plan,
                 height: desktop ? 160 : 68,
               ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '1.${start.month.toString().padLeft(2, '0')}',
-                    style: text.bodySmall,
-                  ),
-                  Text(
-                    '$days.${start.month.toString().padLeft(2, '0')}',
-                    style: text.bodySmall,
-                  ),
-                ],
+              LayoutBuilder(
+                builder: (context, bounds) {
+                  final compact =
+                      bounds.maxWidth <
+                      MediaQuery.textScalerOf(context).scale(132);
+                  final monthNumber = start.month.toString().padLeft(2, '0');
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (final day in [1, days])
+                        Text(
+                          compact ? '$day' : '$day.$monthNumber',
+                          semanticsLabel: '$day ${monthDates[start.month - 1]}',
+                          style: text.bodySmall,
+                        ),
+                    ],
+                  );
+                },
               ),
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -451,20 +458,22 @@ class BudgetDashboard extends StatelessWidget {
                   ),
                 ],
               )
-            : Wrap(
-                alignment: WrapAlignment.spaceEvenly,
-                spacing: 4,
+            : ActionGrid(
                 children: [
                   if (onIncome != null)
-                    TextButton.icon(
+                    OutlinedButton(
                       onPressed: onIncome,
-                      icon: const Icon(Icons.south_west, size: 18),
-                      label: const Text('Записать доход'),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: const Text('Записать доход'),
                     ),
-                  TextButton.icon(
+                  OutlinedButton(
                     onPressed: () => onNavigate(3),
-                    icon: const Icon(Icons.shopping_bag_outlined, size: 18),
-                    label: const Text('Проверить покупку'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text('Проверить покупку'),
                   ),
                 ],
               );
@@ -694,25 +703,7 @@ class DashboardOperation extends StatelessWidget {
             if (signalOriginal(context))
               SignalRowMark(movement: type as String)
             else
-              DecoratedBox(
-                decoration: signalPlate(
-                  context,
-                  Theme.of(context).colorScheme.surfaceContainerHigh,
-                  12,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(9),
-                  child: Icon(
-                    type == 'expense'
-                        ? Icons.shopping_bag_outlined
-                        : type == 'transfer'
-                        ? Icons.swap_horiz
-                        : Icons.south_west,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    size: 20,
-                  ),
-                ),
-              ),
+              MovementIcon(type as String),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -732,8 +723,9 @@ class DashboardOperation extends StatelessWidget {
                         '${signed > 0 ? '+' : ''}${dashboardMoney(signed)}',
                         style: Theme.of(context).textTheme.titleMedium
                             ?.copyWith(
-                              color: signalOriginal(context)
-                                  ? signalMovementColor(context, type as String)
+                              color:
+                                  signalOriginal(context) || type != 'expense'
+                                  ? signalMovementColor(context, type)
                                   : null,
                               fontFeatures: const [
                                 FontFeature.tabularFigures(),

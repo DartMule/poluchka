@@ -15,6 +15,43 @@ class _PreviewRepository extends Repository {
 }
 
 void main() {
+  for (final mode in [SignalMode.modern, SignalMode.mono]) {
+    testWidgets(
+      '${mode.label} сохраняет навигацию без ложного выбора главной',
+      (tester) async {
+        final repo = _PreviewRepository();
+        addTearDown(repo.dispose);
+        await tester.binding.setSurfaceSize(const Size(375, 812));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          PoluchkaApp(repository: repo, initialStyle: (mode: mode, fx: false)),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Профиль и настройки'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Счета'));
+        await tester.pumpAndSettle();
+        final bar = find.byType(MobileNavigation);
+        expect(tester.widget<MobileNavigation>(bar).selected, 6);
+        expect(find.text('Ваши счета'), findsNothing);
+        final selected = find.descendant(
+          of: bar,
+          matching: find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.selected == true,
+          ),
+        );
+        expect(selected, findsNothing);
+        await tester.tap(
+          find.descendant(of: bar, matching: find.text('История')),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.widget<MobileNavigation>(bar).selected, 1);
+        expect(selected, findsOneWidget);
+        expect(find.byKey(const Key('history-summary')), findsOneWidget);
+      },
+    );
+  }
+
   for (final size in [const Size(375, 812), const Size(1280, 900)]) {
     testWidgets('все разделы без переполнений на $size', (tester) async {
       await tester.binding.setSurfaceSize(size);
@@ -64,28 +101,37 @@ void main() {
     final repo = _PreviewRepository();
     addTearDown(repo.dispose);
     repo.budget.account('Карта', 12845000);
-    for (var page = 0; page < appDestinations.length; page++) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: SignalMode.original.theme,
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(
-              context,
-            ).copyWith(textScaler: TextScaler.linear(2)),
-            child: SignalScreen(
-              style: (mode: SignalMode.original, fx: false),
-              onChanged: (_) {},
-              child: child!,
+    for (final mode in SignalMode.values) {
+      for (var page = 0; page < appDestinations.length; page++) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: mode.theme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(2)),
+              child: SignalScreen(
+                style: (mode: mode, fx: false),
+                onChanged: (_) {},
+                child: child!,
+              ),
+            ),
+            home: Scaffold(
+              body: BudgetPage(
+                key: ValueKey(page),
+                repository: repo,
+                page: page,
+              ),
             ),
           ),
-          home: Scaffold(
-            body: BudgetPage(key: ValueKey(page), repository: repo, page: page),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final failure = tester.takeException();
-      expect(failure, isNull, reason: 'Раздел $page');
+        );
+        await tester.pumpAndSettle();
+        expect(
+          tester.takeException(),
+          isNull,
+          reason: '${mode.label} · раздел $page',
+        );
+      }
     }
   });
   testWidgets('навигация меняется при изменении ширины и открывает раздел', (

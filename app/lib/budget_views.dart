@@ -245,8 +245,9 @@ class HistoryView extends StatelessWidget {
                           : day.key == dateKey(yesterday)
                           ? 'Вчера'
                           : budgetDate(day.key),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
             ),
@@ -638,6 +639,7 @@ class AccountsView extends StatelessWidget {
       spacing: 24,
       children: [
         SignalPanel(
+          highlight: true,
           child: SignalReadout(
             valueKey: const Key('total'),
             label: 'На всех счетах',

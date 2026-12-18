@@ -198,7 +198,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       return Scaffold(
         appBar: AppBar(
           title: Text(
-            selected == 0 ? 'Получка' : appDestinations[selected].label,
+            selected == 0
+                ? 'Получка'
+                : !original && selected == 4
+                ? 'Итоги недели'
+                : appDestinations[selected].label,
             style: original
                 ? TextStyle(
                     color: accent,
@@ -331,9 +335,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     extended: constraints.maxWidth >= 1100,
                     selectedIndex: mainPages.contains(selected)
                         ? mainPages.indexOf(selected)
-                        : original
-                        ? null
-                        : 0,
+                        : null,
                     onDestinationSelected: (i) =>
                         setState(() => selected = mainPages[i]),
                     destinations: [
@@ -371,6 +373,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           child: BudgetPage(
                             repository: repo,
                             page: selected,
+                            showHeading:
+                                original ||
+                                selected == 3 ||
+                                constraints.maxWidth >= 600,
                             onNavigate: (page) =>
                                 setState(() => selected = page),
                             reminders: widget.reminders,
@@ -388,19 +394,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                               setState(() => selected = mainPages[i]),
                         )
                       else if (!wide)
-                        NavigationBar(
-                          selectedIndex: mainPages.contains(selected)
-                              ? mainPages.indexOf(selected)
-                              : 0,
-                          onDestinationSelected: (i) =>
-                              setState(() => selected = mainPages[i]),
-                          destinations: [
-                            for (final page in mainPages)
-                              NavigationDestination(
-                                icon: Icon(appDestinations[page].icon),
-                                label: appDestinations[page].label,
-                              ),
-                          ],
+                        MobileNavigation(
+                          selected: selected,
+                          onSelected: (page) => setState(() => selected = page),
                         ),
                     ],
                   ),
@@ -636,12 +632,14 @@ class _LoginPageState extends State<LoginPage> {
 class BudgetPage extends StatefulWidget {
   final Repository repository;
   final int page;
+  final bool showHeading;
   final ValueChanged<int>? onNavigate;
   final Reminders? reminders;
   const BudgetPage({
     super.key,
     required this.repository,
     required this.page,
+    this.showHeading = true,
     this.onNavigate,
     this.reminders,
   });
@@ -1304,10 +1302,11 @@ class _BudgetPageState extends State<BudgetPage> {
       return AppPage(
         key: ValueKey(widget.page),
         children: [
-          PageHeading(
-            title: appDestinations[widget.page].title,
-            subtitle: appDestinations[widget.page].subtitle,
-          ),
+          if (widget.showHeading)
+            PageHeading(
+              title: appDestinations[widget.page].title,
+              subtitle: appDestinations[widget.page].subtitle,
+            ),
           for (final issue in b.receiptProblems) Text(issue),
           if (widget.page == 1)
             HistoryView(
@@ -1349,10 +1348,11 @@ class _BudgetPageState extends State<BudgetPage> {
       return AppPage(
         key: const ValueKey(5),
         children: [
-          PageHeading(
-            title: appDestinations[5].title,
-            subtitle: appDestinations[5].subtitle,
-          ),
+          if (widget.showHeading)
+            PageHeading(
+              title: appDestinations[5].title,
+              subtitle: appDestinations[5].subtitle,
+            ),
           AdaptiveColumns(
             primary: Column(
               key: const Key('settings-preferences'),
@@ -1510,10 +1510,11 @@ class _BudgetPageState extends State<BudgetPage> {
     return AppPage(
       key: ValueKey(widget.page),
       children: [
-        PageHeading(
-          title: appDestinations[widget.page].title,
-          subtitle: appDestinations[widget.page].subtitle,
-        ),
+        if (widget.showHeading)
+          PageHeading(
+            title: appDestinations[widget.page].title,
+            subtitle: appDestinations[widget.page].subtitle,
+          ),
         for (final issue in b.receiptProblems) Text(issue),
         if (widget.page == 6)
           AccountsView(
@@ -1531,60 +1532,32 @@ class _BudgetPageState extends State<BudgetPage> {
                   icon: const Icon(Icons.add),
                   label: const Text('Записать расход'),
                 ),
-                if (signalOriginal(context))
-                  ActionGrid(
-                    children: [
-                      for (final option in {
-                        'income': 'Записать доход',
-                        'transfer': 'Перевести между счетами',
-                        for (final type in receiptTypes)
-                          type: type == 'refund'
-                              ? 'Записать возврат'
-                              : 'Записать возмещение',
-                      }.entries)
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            shape: const RoundedRectangleBorder(),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 10,
-                            ),
-                          ),
-                          onPressed: () => operation(null, option.key),
-                          child: Text(
-                            option.value,
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                    ],
-                  )
-                else
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      TextButton.icon(
-                        onPressed: () => operation(null, 'income'),
-                        icon: const Icon(Icons.south_west, size: 18),
-                        label: const Text('Записать доход'),
-                      ),
-                      TextButton.icon(
-                        onPressed: () => operation(null, 'transfer'),
-                        icon: const Icon(Icons.swap_horiz, size: 18),
-                        label: const Text('Перевести между счетами'),
-                      ),
+
+                ActionGrid(
+                  children: [
+                    for (final option in {
+                      'income': 'Записать доход',
+                      'transfer': 'Перевести между счетами',
                       for (final type in receiptTypes)
-                        TextButton.icon(
-                          onPressed: () => operation(null, type),
-                          icon: const Icon(Icons.undo, size: 18),
-                          label: Text(
-                            type == 'refund'
-                                ? 'Записать возврат'
-                                : 'Записать возмещение',
+                        type: type == 'refund'
+                            ? 'Записать возврат'
+                            : 'Записать возмещение',
+                    }.entries)
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          shape: signalOriginal(context)
+                              ? const RoundedRectangleBorder()
+                              : null,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
                           ),
                         ),
-                    ],
-                  ),
+                        onPressed: () => operation(null, option.key),
+                        child: Text(option.value, textAlign: TextAlign.center),
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -1903,10 +1876,12 @@ class Companion extends StatelessWidget {
                 SizedBox(
                   width: 96,
                   height: 96,
-                  child: KopiMascot(
-                    progressCount: reviews + goals,
-                    animationsEnabled:
-                        budget.preferences['animations'] != false,
+                  child: _MascotTone(
+                    child: KopiMascot(
+                      progressCount: reviews + goals,
+                      animationsEnabled:
+                          budget.preferences['animations'] != false,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -2138,6 +2113,42 @@ class BufferPanel extends StatelessWidget {
           label: const Text('Настроить подушку'),
         ),
       ],
+    );
+  }
+}
+
+class _MascotTone extends StatelessWidget {
+  const _MascotTone({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    if (SignalScreen.maybeOf(context)?.style.mode != SignalMode.mono) {
+      return child;
+    }
+    return ColorFiltered(
+      colorFilter: const ColorFilter.matrix([
+        .2126,
+        .7152,
+        .0722,
+        0,
+        0,
+        .2126,
+        .7152,
+        .0722,
+        0,
+        0,
+        .2126,
+        .7152,
+        .0722,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
+      child: child,
     );
   }
 }

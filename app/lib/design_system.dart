@@ -183,13 +183,29 @@ class ActionGrid extends StatelessWidget {
           constraints.maxWidth >= MediaQuery.textScalerOf(context).scale(334)
           ? 2
           : 1;
-      final width =
-          (constraints.maxWidth - AppSpace.small * (columns - 1)) / columns;
-      return Wrap(
+      if (columns == 1) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: AppSpace.small,
+          children: children,
+        );
+      }
+      return Column(
         spacing: AppSpace.small,
-        runSpacing: AppSpace.small,
         children: [
-          for (final child in children) SizedBox(width: width, child: child),
+          for (var i = 0; i < children.length; i += 2)
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: signalOriginal(context)
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.stretch,
+                spacing: AppSpace.small,
+                children: [
+                  Expanded(child: children[i]),
+                  if (i + 1 < children.length) Expanded(child: children[i + 1]),
+                ],
+              ),
+            ),
         ],
       );
     },
@@ -376,6 +392,8 @@ class DetailRow extends StatelessWidget {
               cancelled: cancelled,
               interactive: onTap != null,
             )
+          else if (movement != null)
+            MovementIcon(movement!, cancelled: cancelled)
           else
             DecoratedBox(
               decoration: signalPlate(
@@ -411,7 +429,9 @@ class DetailRow extends StatelessWidget {
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         color: cancelled
                             ? Theme.of(context).colorScheme.onSurfaceVariant
-                            : signalOriginal(context) && movement != null
+                            : movement != null &&
+                                  (signalOriginal(context) ||
+                                      movement != 'expense')
                             ? signalMovementColor(context, movement!)
                             : Theme.of(context).colorScheme.onSurface,
                         decoration: cancelled
@@ -639,6 +659,111 @@ class SignalRowMark extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class MobileNavigation extends StatelessWidget {
+  const MobileNavigation({
+    super.key,
+    required this.selected,
+    required this.onSelected,
+  });
+  final int selected;
+  final ValueChanged<int> onSelected;
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context), colors = theme.colorScheme;
+    final modern =
+        SignalScreen.maybeOf(context)?.style.mode == SignalMode.modern;
+    return Material(
+      color: colors.surface,
+      child: SafeArea(
+        top: false,
+        child: Row(
+          children: [
+            for (final page in mainPages)
+              Expanded(
+                child: Semantics(
+                  selected: selected == page,
+                  button: true,
+                  child: InkWell(
+                    onTap: () => onSelected(page),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          height: 3,
+                          width: 42,
+                          child: ColoredBox(
+                            color: selected == page
+                                ? colors.primary
+                                : Colors.transparent,
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Icon(
+                          appDestinations[page].icon,
+                          size: 23,
+                          color: selected == page
+                              ? colors.primary
+                              : colors.onSurfaceVariant,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          appDestinations[page].label,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: selected == page
+                                ? colors.primary
+                                : colors.onSurfaceVariant,
+                            fontWeight: selected == page
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            letterSpacing: modern ? 0 : .35,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class MovementIcon extends StatelessWidget {
+  const MovementIcon(this.type, {super.key, this.cancelled = false});
+  final String type;
+  final bool cancelled;
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final mono = SignalScreen.maybeOf(context)?.style.mode == SignalMode.mono;
+    final ink = cancelled
+        ? colors.onSurfaceVariant
+        : signalMovementColor(context, type);
+    final icon = switch (type) {
+      'expense' => Icons.arrow_outward,
+      'transfer' => Icons.swap_horiz,
+      'adjustment' => Icons.tune,
+      'refund' || 'reimbursement' => Icons.undo,
+      _ => Icons.south_west,
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: mono ? Colors.transparent : ink.withValues(alpha: .12),
+        border: mono ? Border.all(color: colors.outlineVariant) : null,
+        borderRadius: BorderRadius.circular(mono ? 3 : 20),
+      ),
+      child: SizedBox.square(
+        dimension: 36,
+        child: Icon(cancelled ? Icons.close : icon, size: 19, color: ink),
       ),
     );
   }

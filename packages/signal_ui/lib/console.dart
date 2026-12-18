@@ -14,7 +14,11 @@ BoxDecoration signalPlate(
   if (!signalOriginal(context)) {
     return BoxDecoration(
       color: fill,
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: BorderRadius.circular(
+        SignalScreen.maybeOf(context)?.style.mode == SignalMode.mono
+            ? 3
+            : radius,
+      ),
     );
   }
   final ink = accent ?? Theme.of(context).colorScheme.primary;
@@ -101,7 +105,7 @@ class SignalSwitchTile extends StatelessWidget {
   Widget build(BuildContext context) {
     if (!signalOriginal(context)) {
       return SwitchListTile(
-        contentPadding: EdgeInsets.zero,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
         title: title,
         subtitle: subtitle,
         value: value,

@@ -19,11 +19,11 @@ enum SignalMode {
   ),
   modern(
     'Modern',
-    0xff09090b,
-    0xff18181b,
+    0xff0d1017,
+    0xff1a1f2b,
     0xfffacc45,
     0xfffafafa,
-    0xff90bafa,
+    0xff80dbc4,
     0xffff7979,
   ),
   mono(
@@ -71,7 +71,7 @@ enum SignalMode {
       onErrorContainer: ink,
       surface: surface,
       onSurface: ink,
-      onSurfaceVariant: mix(ink, .72),
+      onSurfaceVariant: mix(ink, this == original ? .72 : .79),
       surfaceContainer: surface,
       surfaceContainerLow: surface,
       surfaceContainerHigh: mix(ink, .06),
@@ -87,7 +87,11 @@ enum SignalMode {
 
   ThemeData get theme {
     final scheme = colors;
-    final radius = this == original ? 0.0 : 6.0;
+    final radius = switch (this) {
+      original => 0.0,
+      modern => 14.0,
+      mono => 3.0,
+    };
     final base = ThemeData(useMaterial3: true, colorScheme: scheme);
     final console = this == original;
     final common = base.textTheme
@@ -130,8 +134,8 @@ enum SignalMode {
             height: 1.5,
           ),
           bodySmall: TextStyle(
-            fontSize: 12,
-            height: 1.5,
+            fontSize: console ? 12 : 13,
+            height: console ? 1.5 : 1.4,
             color: scheme.onSurfaceVariant,
           ),
         )
@@ -177,7 +181,17 @@ enum SignalMode {
               letterSpacing: .6,
             ),
           )
-        : common;
+        : common.copyWith(
+            titleLarge: common.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: -.35,
+            ),
+            headlineLarge: common.headlineLarge?.copyWith(
+              fontSize: 40,
+              letterSpacing: -1.1,
+            ),
+            titleMedium: common.titleMedium?.copyWith(letterSpacing: -.2),
+          );
     final shape = console
         ? const BeveledRectangleBorder(
             borderRadius: BorderRadius.only(
@@ -195,7 +209,12 @@ enum SignalMode {
               shape: _ConsoleFrame(scheme.primary),
               textStyle: text.titleMedium,
             )
-          : null,
+          : PopupMenuThemeData(
+              color: scheme.surface,
+              shape: shape,
+              elevation: 6,
+              textStyle: text.titleMedium,
+            ),
       iconButtonTheme: console
           ? IconButtonThemeData(
               style: IconButton.styleFrom(
@@ -213,7 +232,7 @@ enum SignalMode {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
-        titleSpacing: 24,
+        titleSpacing: console ? 24 : 16,
         titleTextStyle: text.titleLarge,
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -283,8 +302,12 @@ enum SignalMode {
         shape: console
             ? _ConsoleFrame(scheme.primary)
             : RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(radius),
-                side: BorderSide(color: scheme.outlineVariant),
+                borderRadius: BorderRadius.circular(
+                  this == modern ? 20 : radius,
+                ),
+                side: this == modern
+                    ? BorderSide.none
+                    : BorderSide(color: scheme.outlineVariant),
               ),
       ),
       dialogTheme: DialogThemeData(
@@ -293,8 +316,12 @@ enum SignalMode {
         shape: console
             ? _ConsoleFrame(scheme.primary)
             : RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(radius),
-                side: BorderSide(color: scheme.outlineVariant),
+                borderRadius: BorderRadius.circular(
+                  this == modern ? 20 : radius,
+                ),
+                side: this == modern
+                    ? BorderSide.none
+                    : BorderSide(color: scheme.outlineVariant),
               ),
         titleTextStyle: text.titleLarge,
         contentTextStyle: text.bodyMedium,
@@ -356,16 +383,25 @@ enum SignalMode {
         unselectedLabelTextStyle: TextStyle(color: scheme.onSurfaceVariant),
       ),
       chipTheme: base.chipTheme.copyWith(
-        backgroundColor: scheme.primaryContainer,
+        backgroundColor: console
+            ? scheme.primaryContainer
+            : scheme.surfaceContainerHigh,
+        selectedColor: console ? null : scheme.primaryContainer,
         side: console
             ? BorderSide(color: scheme.outlineVariant)
-            : BorderSide.none,
+            : WidgetStateBorderSide.resolveWith(
+                (states) => BorderSide(
+                  color: states.contains(WidgetState.selected)
+                      ? scheme.primary
+                      : scheme.outlineVariant,
+                ),
+              ),
         shape: console
             ? shape
             : RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(radius),
               ),
-        labelStyle: (console ? text.labelMedium : text.bodySmall)?.copyWith(
+        labelStyle: (console ? text.labelMedium : text.labelLarge)?.copyWith(
           color: scheme.onSurface,
         ),
       ),
@@ -447,7 +483,13 @@ class SignalScreen extends InheritedWidget {
 }
 
 class SignalPanel extends StatelessWidget {
-  const SignalPanel({super.key, required this.child, this.padding = 16});
+  const SignalPanel({
+    super.key,
+    required this.child,
+    this.padding = 16,
+    this.highlight = false,
+  });
+  final bool highlight;
   final Widget child;
   final double padding;
   @override
@@ -455,6 +497,22 @@ class SignalPanel extends StatelessWidget {
     final style = SignalScreen.maybeOf(context)?.style;
     final accent = Theme.of(context).colorScheme.primary;
     final original = style?.mode == SignalMode.original;
+    if (highlight && style?.mode == SignalMode.modern) {
+      final scheme = Theme.of(context).colorScheme;
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [scheme.primaryContainer, scheme.surface],
+            stops: const [0, 0.86],
+          ),
+          border: Border.all(color: accent.withValues(alpha: .24)),
+        ),
+        child: Padding(padding: EdgeInsets.all(padding), child: child),
+      );
+    }
     return DecoratedBox(
       decoration: BoxDecoration(
         boxShadow: original && style!.fx
@@ -523,7 +581,8 @@ class SignalReadout extends StatelessWidget {
               child: Text(
                 label,
                 style: theme.textTheme.labelLarge?.copyWith(
-                  letterSpacing: 1.1,
+                  letterSpacing: original ? 1.1 : .1,
+                  fontSize: original ? null : 16,
                   fontWeight: FontWeight.w700,
                 ),
               ),
