@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#34231E"/>
+      <stop offset=".46" stop-color="#171114"/>
+      <stop offset="1" stop-color="#09080B"/>
+    </linearGradient>
+    <linearGradient id="paper" x1=".2" y1="0" x2=".6" y2="1">
+      <stop stop-color="#FFCE69"/>
+      <stop offset=".48" stop-color="#FF9229"/>
+      <stop offset="1" stop-color="#FA5419"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FF9023"/>
+      <stop offset="1" stop-color="#CB340C"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#face)"/>
+  <g transform="translate(82 0) skewX(-9)">
+    <path d="M239 799V225H681L785 329V799H611V379H413V704L318 799Z" fill="url(#paper)"/>
+    <path d="M611 379L681 225L785 329V481Z" fill="url(#fold)"/>
+    <path d="M611 379L681 225L785 329Z" fill="#FFE09A"/>
+    <path d="M359 799L452 706H512L419 799ZM454 799L547 706H607L514 799Z" fill="#FF982F"/>
+  </g>
+</svg>

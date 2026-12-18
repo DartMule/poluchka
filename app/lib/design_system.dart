@@ -57,26 +57,54 @@ const appDestinations = [
 ];
 
 class AppMark extends StatelessWidget {
-  const AppMark({super.key});
+  const AppMark({super.key, this.size = 64});
+  final double size;
   @override
-  Widget build(BuildContext context) => Align(
-    alignment: Alignment.centerLeft,
-    child: DecoratedBox(
-      decoration: signalPlate(
-        context,
-        Theme.of(context).colorScheme.primaryContainer,
-        18,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Icon(
-          Icons.account_balance_wallet_outlined,
-          size: 32,
-          color: Theme.of(context).colorScheme.primary,
-        ),
-      ),
+  Widget build(BuildContext context) => MonoArtwork(
+    child: Image.asset(
+      'assets/poluchka.png',
+      width: size,
+      height: size,
+      excludeFromSemantics: true,
+      filterQuality: FilterQuality.medium,
     ),
   );
+}
+
+class MonoArtwork extends StatelessWidget {
+  const MonoArtwork({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    if (SignalScreen.maybeOf(context)?.style.mode != SignalMode.mono) {
+      return child;
+    }
+    return ColorFiltered(
+      colorFilter: const ColorFilter.matrix([
+        .2126,
+        .7152,
+        .0722,
+        0,
+        0,
+        .2126,
+        .7152,
+        .0722,
+        0,
+        0,
+        .2126,
+        .7152,
+        .0722,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+      ]),
+      child: child,
+    );
+  }
 }
 
 class PageHeading extends StatelessWidget {

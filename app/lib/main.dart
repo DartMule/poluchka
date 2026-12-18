@@ -197,20 +197,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       final accent = Theme.of(context).colorScheme.primary;
       return Scaffold(
         appBar: AppBar(
-          title: Text(
-            selected == 0
-                ? 'Получка'
-                : !original && selected == 4
-                ? 'Итоги недели'
-                : appDestinations[selected].label,
-            style: original
-                ? TextStyle(
-                    color: accent,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1,
-                    shadows: SignalGlow.text(context),
-                  )
-                : null,
+          title: Row(
+            children: [
+              if (selected == 0 &&
+                  MediaQuery.sizeOf(context).width >= 375 &&
+                  MediaQuery.textScalerOf(context).scale(14) <= 18) ...[
+                const AppMark(size: 28),
+                const SizedBox(width: 8),
+              ],
+              Flexible(
+                child: Text(
+                  selected == 0
+                      ? 'Получка'
+                      : !original && selected == 4
+                      ? 'Итоги недели'
+                      : appDestinations[selected].label,
+                  style: original
+                      ? TextStyle(
+                          color: accent,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1,
+                          shadows: SignalGlow.text(context),
+                        )
+                      : null,
+                ),
+              ),
+            ],
           ),
           bottom: original
               ? PreferredSize(
@@ -1876,7 +1888,7 @@ class Companion extends StatelessWidget {
                 SizedBox(
                   width: 96,
                   height: 96,
-                  child: _MascotTone(
+                  child: MonoArtwork(
                     child: KopiMascot(
                       progressCount: reviews + goals,
                       animationsEnabled:
@@ -2113,42 +2125,6 @@ class BufferPanel extends StatelessWidget {
           label: const Text('Настроить подушку'),
         ),
       ],
-    );
-  }
-}
-
-class _MascotTone extends StatelessWidget {
-  const _MascotTone({required this.child});
-  final Widget child;
-  @override
-  Widget build(BuildContext context) {
-    if (SignalScreen.maybeOf(context)?.style.mode != SignalMode.mono) {
-      return child;
-    }
-    return ColorFiltered(
-      colorFilter: const ColorFilter.matrix([
-        .2126,
-        .7152,
-        .0722,
-        0,
-        0,
-        .2126,
-        .7152,
-        .0722,
-        0,
-        0,
-        .2126,
-        .7152,
-        .0722,
-        0,
-        0,
-        0,
-        0,
-        0,
-        1,
-        0,
-      ]),
-      child: child,
     );
   }
 }
