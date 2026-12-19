@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
 import 'dashboard.dart';
+import 'interest_panel.dart';
+import 'repository.dart';
 import 'design_system.dart';
 
 Future<String?> chooseMonth(BuildContext context, DateTime date) =>
@@ -617,17 +619,20 @@ String budgetDate(String value) {
 }
 
 class AccountsView extends StatelessWidget {
-  final Budget budget;
+  final Repository repository;
+  Budget get budget => repository.budget;
   final DateTime now;
   final VoidCallback onAccount;
   final ValueChanged<Revision> onReconcile;
+  final void Function(Revision account, bool withdraw) onMove;
   final Widget operations, buffer;
   const AccountsView({
     super.key,
-    required this.budget,
+    required this.repository,
     required this.now,
     required this.onAccount,
     required this.onReconcile,
+    required this.onMove,
     required this.operations,
     required this.buffer,
   });
@@ -646,36 +651,99 @@ class AccountsView extends StatelessWidget {
             value: dashboardMoney(budget.total),
           ),
         ),
-        ContentSection(
-          title: 'Остатки по счетам',
-          icon: Icons.credit_card_outlined,
-          children: [
-            if (budget.records('account').isEmpty)
-              const EmptyState(
-                icon: Icons.account_balance_wallet_outlined,
-                title: 'Начните с первого счёта',
-                message:
-                    'Добавьте карту или наличные и укажите текущий остаток.',
-              ),
-            for (final account in budget.records('account'))
-              DetailRow(
-                key: ValueKey('account:${account.entity}'),
-                icon: account.data['cash'] == true
-                    ? Icons.payments_outlined
-                    : Icons.credit_card_outlined,
-                title: account.data['name'] as String,
-                value: dashboardMoney(budget.balance(account.entity)),
-                details:
-                    '${account.data['cash'] == true ? 'Наличные' : 'Денежный счёт'} · сверить остаток',
-                onTap: () => onReconcile(account),
-              ),
-            TextButton.icon(
-              onPressed: onAccount,
-              icon: const Icon(Icons.add, size: 18),
-              label: const Text('Добавить счёт'),
-            ),
-          ],
-        ),
+        for (final savings in [
+          false,
+          if (budget.savingsAccounts.isNotEmpty) true,
+        ])
+          ContentSection(
+            title: budget.savingsAccounts.isEmpty
+                ? 'Остатки по счетам'
+                : savings
+                ? 'Накопления и вклады'
+                : 'На каждый день',
+            icon: savings ? Icons.savings_outlined : Icons.credit_card_outlined,
+            children: [
+              if ((savings ? budget.savingsAccounts : budget.everydayAccounts)
+                      .length >
+                  1)
+                Text(
+                  dashboardMoney(
+                    savings ? budget.savingsTotal : budget.everydayTotal,
+                  ),
+                  style: Theme.of(context).textTheme.headlineSmall,
+                ),
+              if (!savings && budget.everydayAccounts.isEmpty)
+                const EmptyState(
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: 'Добавьте счёт для расходов',
+                  message: 'Укажите остаток на карте или сумму наличных.',
+                ),
+              for (final account
+                  in savings
+                      ? budget.savingsAccounts
+                      : budget.everydayAccounts) ...[
+                DetailRow(
+                  key: ValueKey('account:${account.entity}'),
+                  icon: switch (account.accountType) {
+                    AccountType.cash => Icons.payments_outlined,
+                    AccountType.account => Icons.credit_card_outlined,
+                    AccountType.deposit => Icons.account_balance_outlined,
+                    AccountType.savings => Icons.savings_outlined,
+                  },
+                  title: account.data['name'] as String,
+                  value: dashboardMoney(budget.balance(account.entity)),
+                  details: account.accountType.label,
+                  onTap: () => onReconcile(account),
+                ),
+                if (savings)
+                  InterestPanel(
+                    account: account,
+                    repository: repository,
+                    now: now,
+                  ),
+                if (savings && budget.everydayAccounts.isNotEmpty)
+                  Row(
+                    spacing: 8,
+                    children: [
+                      for (final withdraw in [false, true])
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: ValueKey(
+                              '${withdraw ? 'withdraw' : 'deposit'}:${account.entity}',
+                            ),
+                            onPressed:
+                                !account.canMove(withdraw, dateKey(now)) ||
+                                    withdraw &&
+                                        budget.balance(account.entity) <= 0
+                                ? null
+                                : () => onMove(account, withdraw),
+                            icon: Icon(
+                              withdraw ? Icons.north_east : Icons.south_west,
+                              size: 16,
+                            ),
+                            label: Text(withdraw ? 'Снять' : 'Пополнить'),
+                            style: OutlinedButton.styleFrom(
+                              shape: signalOriginal(context)
+                                  ? const RoundedRectangleBorder()
+                                  : null,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+              if (!savings)
+                TextButton.icon(
+                  onPressed: onAccount,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Добавить счёт'),
+                ),
+            ],
+          ),
       ],
     ),
     secondary: Column(
@@ -701,10 +769,12 @@ class AccountsView extends StatelessWidget {
             DetailRow(
               icon: Icons.payments_outlined,
               title: 'После резервов',
-              value: dashboardMoney(budget.total - budget.reserved(now)),
+              value: dashboardMoney(
+                budget.everydayTotal - budget.reserved(now),
+              ),
               details: 'Без вычета повседневного плана до дохода',
             ),
-            if (budget.total - budget.reserved(now) < 0)
+            if (budget.everydayTotal - budget.reserved(now) < 0)
               const StatusNotice(
                 title: 'В плане есть дефицит',
                 message: 'Проверьте остатки и пересмотрите резервы.',

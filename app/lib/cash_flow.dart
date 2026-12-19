@@ -85,7 +85,7 @@ extension CashPlanning on Budget {
           : p['date'] as String;
       (due[date] ??= []).add(p);
     }
-    int cash = total - purchaseCost;
+    int cash = everydayTotal - purchaseCost;
     int protected =
         records('goal').fold<int>(0, (sum, e) => sum + saved(e.entity)) +
         max(0, bufferTarget - (bufferGoal == null ? 0 : saved(bufferGoal!)));

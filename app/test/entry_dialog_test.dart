@@ -20,6 +20,159 @@ class _MemoryRepository extends Repository {
 }
 
 void main() {
+  for (final mode in [SignalMode.modern, SignalMode.mono]) {
+    testWidgets('$mode — настройка процентов с выплатой в конце срока', (
+      tester,
+    ) async {
+      final repo = _MemoryRepository();
+      addTearDown(repo.dispose);
+      await tester.binding.setSurfaceSize(const Size(360, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final id = repo.budget.account(
+        'Резерв',
+        1000000,
+        type: AccountType.deposit,
+      );
+      await tester.pumpWidget(
+        SignalScreen(
+          style: (mode: mode, fx: false),
+          onChanged: (_) {},
+          child: MaterialApp(
+            theme: mode.theme,
+            home: Scaffold(body: BudgetPage(repository: repo, page: 6)),
+          ),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byKey(ValueKey('terms:$id')));
+      await tester.enterText(find.byKey(const Key('rate')), '8,5');
+      await tester.enterText(find.byKey(const Key('start')), '2026-01-01');
+      await tester.enterText(find.byKey(const Key('end')), '2026-02-01');
+      await tap(find.byKey(const Key('frequency')));
+      await tap(find.text('В конце срока').last);
+      expect(find.byKey(const Key('day')), findsNothing);
+      await tap(find.text('Сохранить'));
+      expect(repo.budget.record(id).terms?.payout, Payout.maturity);
+      expect(repo.budget.record(id).terms?.rate, 850);
+    });
+    testWidgets('$mode — пополнение со второго счёта на узком экране', (
+      tester,
+    ) async {
+      final repo = _MemoryRepository();
+      addTearDown(repo.dispose);
+      await tester.binding.setSurfaceSize(const Size(360, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      repo.budget.account('Карта', 100);
+      final cash = repo.budget.account('Кошелёк', 200000, cash: true);
+      final id = repo.budget.account(
+        'Отпуск',
+        50000,
+        type: AccountType.deposit,
+      );
+      await tester.pumpWidget(
+        SignalScreen(
+          style: (mode: mode, fx: false),
+          onChanged: (_) {},
+          child: MaterialApp(
+            theme: mode.theme,
+            home: Scaffold(body: BudgetPage(repository: repo, page: 6)),
+          ),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byKey(ValueKey('deposit:$id')));
+      await tap(find.byType(DropdownButtonFormField<String>));
+      await tap(find.text('Кошелёк').last);
+      await tester.enterText(find.byKey(const Key('amount')), '1 234,56');
+      await tester.pumpAndSettle();
+      expect(find.text('1 734,56 ₽'), findsOneWidget);
+      await tap(find.text('Пополнить').last);
+      expect(repo.budget.balance(id), 173456);
+      expect(repo.budget.balance(cash), 76544);
+    });
+  }
+
+  testWidgets(
+    'Снятие со вклада меняет направление перевода и сохраняет общий баланс',
+    (tester) async {
+      final repo = _MemoryRepository();
+      addTearDown(repo.dispose);
+      repo.budget.account('Карта', 1000);
+      repo.budget.account('Банк', 500000, type: AccountType.deposit);
+      await tester.binding.setSurfaceSize(const Size(1000, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: BudgetPage(repository: repo, page: 6)),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Перевести между счетами'));
+      await tester.enterText(find.byKey(const Key('amount')), '1 234,56 ₽');
+      await tap(find.byKey(const Key('account')));
+      await tap(find.text('Банк · Вклад').last);
+      await tap(find.text('Сохранить'));
+      expect(repo.budget.everydayTotal, 124456);
+      expect(repo.budget.total, 501000);
+    },
+  );
+  testWidgets(
+    'Вклад можно создать и перевести в обычные счета без корректировки',
+    (tester) async {
+      final repo = _MemoryRepository();
+      addTearDown(repo.dispose);
+      await tester.binding.setSurfaceSize(const Size(1000, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: repo,
+              builder: (_, _) => BudgetPage(repository: repo, page: 6),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.text('Добавить счёт'));
+      await tester.enterText(find.byKey(const Key('name')), 'Банк');
+      await tester.enterText(find.byKey(const Key('opening')), '12345.60');
+      expect(find.text('12 345,60'), findsOneWidget);
+      await tap(find.text('Вклад').last);
+      await tap(find.text('Сохранить'));
+      expect(repo.budget.savingsTotal, 1234560);
+      expect(find.text('Накопления и вклады'), findsOneWidget);
+      final id = repo.budget.savingsAccounts.single.entity;
+      await tap(find.byKey(ValueKey('account:$id')));
+      await tap(find.text('Обычный счёт').last);
+      await tap(find.text('Сохранить'));
+      expect(repo.budget.everydayTotal, 1234560);
+      expect(repo.budget.records('operation'), isEmpty);
+    },
+  );
+
   testWidgets(
     'Original: выбор счёта можно отменить без потери введённой суммы',
     (tester) async {

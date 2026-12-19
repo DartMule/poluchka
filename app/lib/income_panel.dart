@@ -122,7 +122,7 @@ class _IncomePanelState extends State<IncomePanel> {
         'rule-amount',
         'База за полный расчётный период, RUB',
         value: rule.amount.toStringAsFixedKopecks(),
-        numeric: true,
+        monetary: true,
       ),
       FieldSpec(
         'rule-enabled',
@@ -269,7 +269,7 @@ class _IncomePanelState extends State<IncomePanel> {
           detail: true,
           value: (rule.effects[type] ?? const IncomeEffect()).amount
               .toStringAsFixedKopecks(),
-          numeric: true,
+          monetary: true,
         ),
       ],
     ];
@@ -291,7 +291,7 @@ class _IncomePanelState extends State<IncomePanel> {
           if (payments.containsKey(day)) {
             throw const FormatException('Дни выплат не должны повторяться');
           }
-          payments[day] = money(pair[1]);
+          payments[day] = percentage(pair[1]);
         }
         List<String> dates(String key) => v[key]!
             .split(',')
@@ -304,16 +304,16 @@ class _IncomePanelState extends State<IncomePanel> {
             target: item == null ? v['rule-target']! : rule.target,
             from: v['rule-from']!,
             proration: v['rule-proration']!,
-            fraction: money(v['rule-fraction']!),
+            fraction: percentage(v['rule-fraction']!),
             prorateEmployment: v['rule-employment'] == 'yes',
             employmentCalendar: v['rule-employment-calendar']!,
             amount: money(v['rule-amount']!),
             enabled: v['rule-enabled'] == 'yes',
             bonusBasis: v['rule-bonus-basis'] ?? 'fixed',
-            bonusRate: money(v['rule-bonus-rate'] ?? '100'),
-            factor: money(v['rule-factor'] ?? '100'),
+            bonusRate: percentage(v['rule-bonus-rate'] ?? '100'),
+            factor: percentage(v['rule-factor'] ?? '100'),
             gross: v['rule-gross'] == 'yes',
-            deduction: money(v['rule-deduction']!),
+            deduction: percentage(v['rule-deduction']!),
             payments: payments,
             offset: int.parse(v['rule-offset']!),
             shift: v['rule-shift']!,
@@ -328,7 +328,7 @@ class _IncomePanelState extends State<IncomePanel> {
                   mode: v['$type-mode']!,
                   basis: v['$type-basis']!,
                   calendar: v['$type-calendar']!,
-                  rate: money(v['$type-rate']!),
+                  rate: percentage(v['$type-rate']!),
                   amount: money(v['$type-amount']!),
                 ),
             },
@@ -380,14 +380,14 @@ class _IncomePanelState extends State<IncomePanel> {
         'Ручная сумма на руки, RUB (0 при дневной базе)',
         value: ((item?.data['benefit'] as Map?)?['amount'] as int? ?? 0)
             .toStringAsFixedKopecks(),
-        numeric: true,
+        monetary: true,
       ),
       FieldSpec(
         'benefit-daily',
         'Дневная база на руки, RUB (0 при ручной сумме)',
         value: ((item?.data['benefit'] as Map?)?['daily'] as int? ?? 0)
             .toStringAsFixedKopecks(),
-        numeric: true,
+        monetary: true,
       ),
       FieldSpec(
         'benefit-date',
@@ -436,7 +436,7 @@ class _IncomePanelState extends State<IncomePanel> {
         detail: true,
         value: ((item?.data['benefit'] as Map?)?['minimum'] as int? ?? 0)
             .toStringAsFixedKopecks(),
-        numeric: true,
+        monetary: true,
       ),
       FieldSpec(
         'benefit-max',
@@ -444,7 +444,7 @@ class _IncomePanelState extends State<IncomePanel> {
         detail: true,
         value: ((item?.data['benefit'] as Map?)?['maximum'] as int? ?? maxMoney)
             .toStringAsFixedKopecks(),
-        numeric: true,
+        monetary: true,
       ),
       FieldSpec(
         'benefit-parts',
@@ -476,7 +476,7 @@ class _IncomePanelState extends State<IncomePanel> {
         cancelled: v['absence-state'] == 'cancelled',
         benefit: AbsenceBenefit(
           provisional: v['benefit-provisional'] == 'yes',
-          rate: money(v['benefit-rate']!),
+          rate: percentage(v['benefit-rate']!),
           minimum: money(v['benefit-min']!),
           maximum: money(v['benefit-max']!),
           parts: v['benefit-parts']!

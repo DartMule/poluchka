@@ -167,8 +167,10 @@ class BudgetDashboard extends StatelessWidget {
                 )
               else ...[
                 SignalReadout(
-                  label: 'На счетах',
-                  value: dashboardMoney(budget.total),
+                  label: budget.savingsAccounts.isEmpty
+                      ? 'На счетах'
+                      : 'На каждый день',
+                  value: dashboardMoney(budget.everydayTotal),
                   valueKey: const Key('total'),
                 ),
                 const SizedBox(height: 8),
@@ -213,10 +215,17 @@ class BudgetDashboard extends StatelessWidget {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Text(
-                          'На счетах ${dashboardMoney(budget.total)}',
+                          '${budget.savingsAccounts.isEmpty ? 'На счетах' : 'На каждый день'} ${dashboardMoney(budget.everydayTotal)}',
                           key: const Key('total'),
                           style: text.bodySmall,
                         ),
+                      ),
+                    ),
+                  if (budget.savingsAccounts.isNotEmpty)
+                    TextButton(
+                      onPressed: () => onNavigate(6),
+                      child: Text(
+                        'Накопления ${dashboardMoney(budget.savingsTotal)}',
                       ),
                     ),
                   Padding(

@@ -25,7 +25,7 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	if err := decoder.Decode(&data); err != nil || data == nil {
 		return errors.New("event data must be an object")
 	}
-	allowed := map[string]string{"account": "name opening cash", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
+	allowed := map[string]string{"account": "name opening cash savingType interest", "operation": "type account amount date category note to payment expected goal released allocations cancelled", "plan": "month total limits", "payment": "name amount date monthly yearly template key goal", "goal": "name target deadline", "contribution": "goal amount date", "expected": "amount date closed", "freshness": "date signature", "review": "week completed", "settings": "animations evening weekly payments hour minute bufferTarget bufferGoal"}
 	allowed["eventLink"] = "event record label"
 	allowed["incomeSource"] = "name start end"
 	allowed["incomeRule"] = "source target from amount gross deduction offset rounding shift confirmed payments weekdays holidays workdays effects enabled bonusBasis bonusRate factor proration fraction prorateEmployment employmentCalendar"
@@ -81,6 +81,12 @@ func validateEvent(e Event, kinds map[string]string, entities map[string]Event) 
 	switch e.Kind {
 	case "account":
 		valid = text("name", true) && amount("opening", false) && optionalBool("cash")
+		if saving, ok := data["savingType"]; ok {
+			valid = valid && data["cash"] != true && (saving == "savings" || saving == "deposit")
+		}
+		if raw, ok := data["interest"]; ok {
+			valid = valid && validInterest(raw, data["savingType"], e.Entity, kinds)
+		}
 	case "operation":
 		kind, _ := data["type"].(string)
 		valid = reference("account", "account") && date("date") && amount("amount", kind != "adjustment") && text("category", false) && text("note", false) && optionalBool("cancelled")

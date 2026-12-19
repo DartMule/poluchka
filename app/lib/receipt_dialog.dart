@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'money_input.dart';
 import 'entry_dialog.dart';
 import 'repository.dart';
 import 'design_system.dart';
@@ -32,11 +33,12 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
       widget.operation?.data['allocations'] as Map? ?? {},
     ).entries)
       entry.key: TextEditingController(
-        text: entry.value.toStringAsFixedKopecks(),
+        text: moneyInputText(entry.value.toStringAsFixedKopecks()),
       ),
   };
   late String? account =
       widget.operation?.data['account'] as String? ??
+      budget.everydayAccounts.firstOrNull?.entity ??
       budget.records('account').firstOrNull?.entity;
   late String expected =
       widget.operation?.data['expected'] as String? ?? 'none';
@@ -167,7 +169,9 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                         (budget.record(id).data['amount'] as int) -
                         budget.credited(id, except: widget.operation?.entity);
                     amounts[id] = TextEditingController(
-                      text: (left > 0 ? left : 0).toStringAsFixedKopecks(),
+                      text: moneyInputText(
+                        (left > 0 ? left : 0).toStringAsFixedKopecks(),
+                      ),
                     );
                     source = null;
                   }),
@@ -192,6 +196,8 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                   key: Key('allocation:${entry.key}'),
                   controller: entry.value,
                   enabled: !busy,
+                  inputFormatters: const [MoneyInputFormatter()],
+                  selectAllOnFocus: true,
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
@@ -247,6 +253,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
           const StatusNotice(title: 'Проверьте суммы', warning: true),
         if (console &&
             budget.records('account').isNotEmpty &&
+            budget.savingsAccounts.isEmpty &&
             budget.records('account').length <= 3)
           Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -257,7 +264,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
                 key: const Key('receipt-account'),
                 items: {
                   for (final e in budget.records('account'))
-                    e.entity: e.data['name'] as String,
+                    e.entity: e.accountLabel,
                 },
                 value: account,
                 onChanged: busy ? null : (v) => setState(() => account = v),
@@ -271,7 +278,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
             value: account,
             items: {
               for (final e in budget.records('account'))
-                e.entity: e.data['name'] as String,
+                e.entity: e.accountLabel,
             },
             onChanged: busy ? null : (v) => setState(() => account = v),
           )
@@ -286,10 +293,7 @@ class _ReceiptDialogState extends State<ReceiptDialog> {
             ),
             items: [
               for (final e in budget.records('account'))
-                DropdownMenuItem(
-                  value: e.entity,
-                  child: Text(e.data['name'] as String),
-                ),
+                DropdownMenuItem(value: e.entity, child: Text(e.accountLabel)),
             ],
             onChanged: busy ? null : (value) => setState(() => account = value),
           ),

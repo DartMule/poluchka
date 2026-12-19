@@ -81,8 +81,6 @@ void main() {
       await tester.tap(find.text('Добавить счёт'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('name')), 'Кошелёк');
-      await tester.tap(find.byKey(const Key('kind')));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Наличные').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Сохранить'));

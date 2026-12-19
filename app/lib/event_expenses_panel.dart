@@ -64,7 +64,7 @@ class _EventExpensesPanelState extends State<EventExpensesPanel> {
     'Расход события',
     [
       const FieldSpec('event-name', 'Название / категория'),
-      const FieldSpec('event-amount', 'Сумма, ₽', numeric: true),
+      const FieldSpec('event-amount', 'Сумма, ₽', monetary: true),
       FieldSpec(
         'event-date',
         'Дата',
@@ -97,7 +97,7 @@ class _EventExpensesPanelState extends State<EventExpensesPanel> {
     'Ожидаемая компенсация',
     [
       const FieldSpec('event-payer', 'Кто компенсирует'),
-      const FieldSpec('event-amount', 'Сумма, ₽', numeric: true),
+      const FieldSpec('event-amount', 'Сумма, ₽', monetary: true),
       FieldSpec(
         'event-date',
         'Дата',

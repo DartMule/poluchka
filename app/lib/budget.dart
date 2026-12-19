@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 
 part 'income_rules.dart';
+part 'interest.dart';
 part 'absence.dart';
 part 'cash_flow.dart';
 part 'event_expenses.dart';
@@ -13,9 +14,28 @@ const receiptTypes = ['refund', 'reimbursement'];
 const incomingTypes = ['income', ...receiptTypes];
 int money(String value) {
   if (value.length > 32) throw const FormatException('Слишком большая сумма');
-  final text = value.trim().replaceAll(',', '.');
-  if (!RegExp(r'^-?\d+(\.\d{1,2})?$').hasMatch(text)) {
-    throw const FormatException('Укажите рубли и не более двух знаков копеек');
+  final normalized = value
+      .trim()
+      .replaceFirst(RegExp(r'\s*₽$'), '')
+      .replaceFirst('−', '-')
+      .replaceAll(',', '.');
+  final text =
+      RegExp(
+        r'^-?\d{1,3}([ \u00a0\u202f]\d{3})+(\.\d{1,2})?$',
+      ).hasMatch(normalized)
+      ? normalized.replaceAll(RegExp(r'[ \u00a0\u202f]'), '')
+      : normalized;
+  return _hundredths(text, 'Укажите рубли и не более двух знаков копеек');
+}
+
+int percentage(String value) => _hundredths(
+  value.trim().replaceAll(',', '.'),
+  'Укажите процент с точностью до двух знаков',
+);
+
+int _hundredths(String text, String error) {
+  if (text.length > 32 || !RegExp(r'^-?\d+(\.\d{1,2})?$').hasMatch(text)) {
+    throw FormatException(error);
   }
   final parts = text.replaceFirst('-', '').split('.');
   final parsed =
@@ -51,7 +71,31 @@ String newId() {
   ).join();
 }
 
+enum AccountType {
+  account('Обычный счёт'),
+  cash('Наличные'),
+  savings('Накопительный счёт'),
+  deposit('Вклад');
+
+  const AccountType(this.label);
+  final String label;
+  bool get isSavings => this == savings || this == deposit;
+  Map<String, dynamic> get fields => {
+    'cash': this == cash,
+    if (isSavings) 'savingType': name,
+  };
+}
+
 class Revision {
+  AccountType get accountType => switch (data['savingType']) {
+    'savings' => AccountType.savings,
+    'deposit' => AccountType.deposit,
+    _ => data['cash'] == true ? AccountType.cash : AccountType.account,
+  };
+  String get accountLabel => accountType.isSavings
+      ? '${data['name']} · ${accountType.label}'
+      : data['name'] as String;
+
   final String id, entity, kind;
   final List<String> parents;
   final Map<String, dynamic> data;
@@ -203,7 +247,15 @@ class Budget {
     }
   }
 
-  String account(String name, int opening, {bool cash = false}) {
+  String account(
+    String name,
+    int opening, {
+    bool cash = false,
+    AccountType type = AccountType.account,
+  }) {
+    if (cash && type.isSavings) {
+      throw const FormatException('Наличные не могут быть вкладом');
+    }
     if (name.trim().isEmpty) {
       throw const FormatException('Укажите название счёта');
     }
@@ -211,9 +263,29 @@ class Budget {
     return _put('account', {
       'name': name.trim(),
       'opening': opening,
-      'cash': cash,
+      ...(cash ? AccountType.cash : type).fields,
     });
   }
+
+  void changeAccountType(String id, AccountType type) {
+    final current = record(id);
+    if (current.kind != 'account') throw const FormatException('Выберите счёт');
+    if (current.accountType == type) return;
+    final data = Map<String, dynamic>.from(current.data)
+      ..remove('savingType')
+      ..remove('interest')
+      ..addAll(type.fields);
+    _put('account', data, id: id);
+  }
+
+  List<Revision> get everydayAccounts =>
+      records('account').where((a) => !a.accountType.isSavings).toList();
+  List<Revision> get savingsAccounts =>
+      records('account').where((a) => a.accountType.isSavings).toList();
+  int get everydayTotal =>
+      everydayAccounts.fold(0, (sum, a) => sum + balance(a.entity));
+  int get savingsTotal =>
+      savingsAccounts.fold(0, (sum, a) => sum + balance(a.entity));
 
   String operation(
     String type,
@@ -244,6 +316,11 @@ class Budget {
     ].contains(type)) {
       throw const FormatException('Неизвестный тип');
     }
+    if (type == 'expense' &&
+        record(account).accountType.isSavings &&
+        (id == null || heads[id]?.first.data['account'] != account)) {
+      throw const FormatException('Сначала переведите деньги на обычный счёт');
+    }
     if (type == 'expense' && category.trim().isEmpty) {
       throw const FormatException('Выберите категорию');
     }
@@ -253,6 +330,33 @@ class Budget {
     if (type == 'transfer' &&
         (to == account || to == null || record(to).kind != 'account')) {
       throw const FormatException('Выберите другой счёт получения');
+    }
+    if (type == 'transfer' && !cancelled) {
+      final old = id == null ? null : heads[id]?.first.data;
+      if (old == null ||
+          old['amount'] != amount ||
+          old['date'] != date ||
+          old['account'] != account ||
+          old['to'] != to) {
+        if (!record(account).canMove(true, date)) {
+          throw const FormatException(
+            'Условия счёта не разрешают снятие в эту дату',
+          );
+        }
+        if (!record(to!).canMove(false, date)) {
+          throw const FormatException(
+            'Условия счёта не разрешают пополнение в эту дату',
+          );
+        }
+        if (record(account).terms != null &&
+            amount >
+                balance(account) +
+                    (old?['account'] == account && old?['cancelled'] != true
+                        ? (old!['amount'] as int)
+                        : 0)) {
+          throw const FormatException('Недостаточно денег на счёте');
+        }
+      }
     }
     if (expected != null &&
         (!incomingTypes.contains(type) ||
@@ -612,7 +716,7 @@ class Budget {
             )
             .fold<int>(0, (sum, item) => sum + (item['missing'] as int)) +
         (goal == bufferGoal ? max(0, bufferTarget - saved(goal)) : 0);
-    if (amount > max(0, total - reserved(now) + assigned)) {
+    if (amount > max(0, everydayTotal - reserved(now) + assigned)) {
       throw const FormatException(
         'Недостаточно существующих денег для резерва',
       );
@@ -914,7 +1018,7 @@ class Budget {
       _assignedReserves(now) +
       max(0, bufferTarget - (bufferGoal == null ? 0 : saved(bufferGoal!)));
   int bufferFunded(DateTime now) =>
-      min(bufferTarget, max(0, total - (reserved(now) - bufferTarget)));
+      min(bufferTarget, max(0, everydayTotal - (reserved(now) - bufferTarget)));
   int bufferMissing(DateTime now) => bufferTarget - bufferFunded(now);
 
   List<BufferDay> bufferCalendar(DateTime now) {
@@ -941,7 +1045,7 @@ class Budget {
       final key = date.isBefore(today) ? dateKey(today) : dateKey(date);
       (due[key] ??= []).add(item);
     }
-    int cash = total;
+    int cash = everydayTotal;
     int otherGoals =
         records('goal').fold<int>(0, (sum, goal) => sum + saved(goal.entity)) -
         (bufferGoal == null ? 0 : min(bufferTarget, saved(bufferGoal!)));
@@ -996,7 +1100,10 @@ class Budget {
   String get operationSignature => sha256
       .convert(
         utf8.encode(
-          (records('operation').map((e) => e.id).toList()..sort()).join(','),
+          ([
+            for (final e in records('operation')) e.id,
+            for (final a in savingsAccounts) a.id,
+          ]..sort()).join(','),
         ),
       )
       .toString();
@@ -1080,7 +1187,7 @@ class Budget {
     if (reasons.isNotEmpty) {
       return Purchase(null, dateKey(horizon), reasons, false, fresh);
     }
-    final free = total - reserved(today),
+    final free = everydayTotal - reserved(today),
         general = remaining(current),
         categoryLeft = limits(current).containsKey(category)
             ? remaining(current, category)

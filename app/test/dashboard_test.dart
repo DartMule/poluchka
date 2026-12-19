@@ -418,7 +418,7 @@ void main() {
       await tester.pumpAndSettle();
       String value(String key) =>
           tester.widget<TextField>(find.byKey(Key(key))).controller!.text;
-      expect(value('amount'), '125.50');
+      expect(value('amount'), '125,50');
       expect(value('category'), 'Кафе');
       expect(find.textContaining('Карта · Сегодня'), findsOneWidget);
       await tester.tap(find.text('Отмена'));

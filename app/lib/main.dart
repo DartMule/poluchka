@@ -13,6 +13,9 @@ import 'appearance.dart';
 import 'console_pickers.dart';
 import 'limit_transfer_dialog.dart';
 import 'budget.dart';
+import 'money_input.dart';
+import 'savings_dialog.dart';
+import 'interest_panel.dart';
 import 'design_system.dart';
 import 'kopi_mascot.dart';
 import 'dashboard.dart';
@@ -667,19 +670,31 @@ class _BudgetPageState extends State<BudgetPage> {
   Budget get b => repo.budget;
   String get today => dateKey(DateTime.now());
   Map<String, String> get accounts => {
-    for (final a in b.records('account')) a.entity: a.data['name'] as String,
+    for (final a in b.records('account')) a.entity: a.accountLabel,
   };
   Map<String, String> get paymentGoals => {
     'none': 'Без цели — резерв целиком',
     for (final goal in b.records('goal'))
       goal.entity: goal.data['name'] as String,
   };
+  Map<String, String> get spendingAccounts => {
+    for (final a in b.everydayAccounts) a.entity: a.accountLabel,
+  };
   String get lastAccount {
-    final operations = b.records('operation');
-    return operations.isNotEmpty
-        ? operations.last.data['account'] as String
-        : accounts.keys.firstOrNull ?? '';
+    final available = spendingAccounts;
+    for (final op in b.records('operation').reversed) {
+      final id = op.data['account'] as String;
+      if (available.containsKey(id)) return id;
+    }
+    return available.keys.firstOrNull ?? accounts.keys.firstOrNull ?? '';
   }
+
+  FieldSpec accountKind(AccountType current) => FieldSpec(
+    'kind',
+    'Тип счёта',
+    value: current.name,
+    choices: {for (final type in AccountType.values) type.name: type.label},
+  );
 
   void selectMonth(String value) => setState(() => month = value);
 
@@ -708,27 +723,26 @@ class _BudgetPageState extends State<BudgetPage> {
   Future<void> account() => edit(
     context,
     'Новый счёт',
-    const [
+    [
+      accountKind(AccountType.account),
       FieldSpec('name', 'Название счёта'),
       FieldSpec(
         'opening',
         'Начальный остаток, ₽',
         value: '0',
-        numeric: true,
+        monetary: true,
         prominent: true,
       ),
-      FieldSpec(
-        'kind',
-        'Тип счёта',
-        value: 'account',
-        choices: {'account': 'Денежный счёт', 'cash': 'Наличные'},
-      ),
+      ...interestFields(b),
     ],
     (v) => repo.change((b) {
-      b.account(v['name']!, money(v['opening']!), cash: v['kind'] == 'cash');
+      final type = AccountType.values.byName(v['kind']!);
+      final terms = readInterest(v, type);
+      final id = b.account(v['name']!, money(v['opening']!), type: type);
+      if (terms != null) b.setInterest(id, terms);
     }),
     icon: Icons.account_balance_wallet_outlined,
-    description: 'Карта, накопительный счёт или наличные.',
+    description: 'Накопления и вклады не входят в доступный остаток.',
   );
 
   Future<void> undoExpense(Revision saved) async {
@@ -783,11 +797,14 @@ class _BudgetPageState extends State<BudgetPage> {
           if (repeat != null) ...{
             'category': repeat.data['category'],
             'amount': repeat.data['amount'],
-            'account': repeat.data['account'],
+            if (spendingAccounts.containsKey(repeat.data['account']))
+              'account': repeat.data['account'],
           },
         };
     type = d['type'] as String? ?? type;
-    if (accounts.isEmpty) {
+    if (accounts.isEmpty ||
+        (op == null && type == 'expense' && spendingAccounts.isEmpty) ||
+        (type == 'transfer' && accounts.length < 2)) {
       return account();
     }
     final selectedType = type;
@@ -842,7 +859,7 @@ class _BudgetPageState extends State<BudgetPage> {
             value: d['amount'] == null
                 ? ''
                 : (d['amount'] as int).abs().toStringAsFixedKopecks(),
-            numeric: true,
+            monetary: true,
             prominent: true,
           ),
         if (!transfer)
@@ -864,9 +881,16 @@ class _BudgetPageState extends State<BudgetPage> {
           FieldSpec(
             'account',
             transfer ? 'Откуда' : 'Счёт',
-            detail: compact,
+            detail:
+                compact && !(type == 'income' && b.savingsAccounts.isNotEmpty),
             value: d['account'] as String? ?? lastAccount,
-            choices: accounts,
+            choices: type != 'expense'
+                ? accounts
+                : {
+                    ...spendingAccounts,
+                    if (op != null)
+                      d['account'] as String: accounts[d['account']]!,
+                  },
           ),
         if (type == 'transfer')
           FieldSpec(
@@ -968,7 +992,10 @@ class _BudgetPageState extends State<BudgetPage> {
         'expense' =>
           quickExpense ? null : 'Укажите сумму, категорию и счёт списания.',
         'income' => null,
-        'transfer' => null,
+        'transfer' =>
+          b.savingsAccounts.isEmpty
+              ? null
+              : 'Перевод между своими счетами не меняет общий баланс, доходы и расходы.',
         _ => 'Уточните категорию и пояснение к сверке.',
       },
     );
@@ -989,7 +1016,7 @@ class _BudgetPageState extends State<BudgetPage> {
         value: item == null
             ? ''
             : (item.data['amount'] as int).toStringAsFixedKopecks(),
-        numeric: true,
+        monetary: true,
       ),
       FieldSpec(
         'date',
@@ -1047,7 +1074,7 @@ class _BudgetPageState extends State<BudgetPage> {
     'Обязательный платёж',
     [
       const FieldSpec('name', 'Название'),
-      const FieldSpec('amount', 'Сумма, ₽', numeric: true),
+      const FieldSpec('amount', 'Сумма, ₽', monetary: true),
       FieldSpec('date', 'Первая дата', isDate: true, value: today),
       const FieldSpec(
         'monthly',
@@ -1074,52 +1101,60 @@ class _BudgetPageState extends State<BudgetPage> {
     }),
     icon: Icons.receipt_long_outlined,
   );
-  Future<void> pay(Map<String, dynamic> item, {bool change = false}) => edit(
-    context,
-    change ? 'Изменить платёж' : 'Оплатить «${item['name']}»',
-    [
-      FieldSpec(
-        'amount',
-        change ? 'Ожидаемая сумма, ₽' : 'Оплачено, ₽',
-        value: (item['amount'] as int).toStringAsFixedKopecks(),
-        numeric: true,
-      ),
-      FieldSpec(
-        'date',
-        'Дата',
-        isDate: true,
-        value: change ? item['date'] as String : today,
-      ),
-      if (!change)
-        FieldSpec('account', 'Счёт', value: lastAccount, choices: accounts),
-      if (change)
-        FieldSpec(
-          'goal',
-          'Копить через цель',
-          value: item['goal'] as String? ?? 'none',
-          choices: paymentGoals,
-        ),
-    ],
-    (v) => repo.change((b) {
-      if (change) {
-        b.changePayment(
-          item,
-          money(v['amount']!),
-          v['date']!,
-          goal: v['goal'] == 'none' ? null : v['goal'],
-          clearGoal: v['goal'] == 'none',
+  Future<void> pay(Map<String, dynamic> item, {bool change = false}) =>
+      !change && spendingAccounts.isEmpty
+      ? account()
+      : edit(
+          context,
+          change ? 'Изменить платёж' : 'Оплатить «${item['name']}»',
+          [
+            FieldSpec(
+              'amount',
+              change ? 'Ожидаемая сумма, ₽' : 'Оплачено, ₽',
+              value: (item['amount'] as int).toStringAsFixedKopecks(),
+              monetary: true,
+            ),
+            FieldSpec(
+              'date',
+              'Дата',
+              isDate: true,
+              value: change ? item['date'] as String : today,
+            ),
+            if (!change)
+              FieldSpec(
+                'account',
+                'Счёт',
+                value: lastAccount,
+                choices: spendingAccounts,
+              ),
+            if (change)
+              FieldSpec(
+                'goal',
+                'Копить через цель',
+                value: item['goal'] as String? ?? 'none',
+                choices: paymentGoals,
+              ),
+          ],
+          (v) => repo.change((b) {
+            if (change) {
+              b.changePayment(
+                item,
+                money(v['amount']!),
+                v['date']!,
+                goal: v['goal'] == 'none' ? null : v['goal'],
+                clearGoal: v['goal'] == 'none',
+              );
+            } else {
+              b.pay(item, v['account']!, money(v['amount']!), v['date']!);
+            }
+          }),
         );
-      } else {
-        b.pay(item, v['account']!, money(v['amount']!), v['date']!);
-      }
-    }),
-  );
   Future<void> goal() => edit(
     context,
     'Новая цель',
     const [
       FieldSpec('name', 'Название'),
-      FieldSpec('amount', 'Целевая сумма, ₽', numeric: true),
+      FieldSpec('amount', 'Целевая сумма, ₽', monetary: true),
       FieldSpec('deadline', 'Срок (необязательно)', isDate: true),
     ],
     (v) => repo.change((b) {
@@ -1131,38 +1166,50 @@ class _BudgetPageState extends State<BudgetPage> {
     context,
     'Пополнить «${goal.data['name']}»',
     [
-      const FieldSpec('amount', 'Отложить, ₽', numeric: true),
+      const FieldSpec('amount', 'Отложить, ₽', monetary: true),
       FieldSpec('date', 'Дата', isDate: true, value: today),
     ],
     (v) => repo.change(
       (b) => b.contribute(goal.entity, money(v['amount']!), v['date']!),
     ),
   );
-  Future<void> reconcile(Revision account) => edit(
-    context,
-    'Сверить «${account.data['name']}»',
-    [
-      FieldSpec(
-        'actual',
-        'Фактический остаток, ₽',
-        value: b.balance(account.entity).toStringAsFixedKopecks(),
-        numeric: true,
-        prominent: true,
-      ),
-      FieldSpec('date', 'Дата', isDate: true, value: today),
-      const FieldSpec('note', 'Пояснение'),
-    ],
-    (v) => repo.change((b) {
-      b.reconcile(
-        account.entity,
-        money(v['actual']!),
-        v['date']!,
-        note: v['note']!,
-      );
-    }),
-    icon: Icons.fact_check_outlined,
-    description: 'Укажите текущий остаток и дату сверки.',
-  );
+  Future<void> reconcile(Revision account) {
+    final balance = b.balance(account.entity);
+    return edit(
+      context,
+      'Сверить «${account.data['name']}»',
+      [
+        accountKind(account.accountType),
+        FieldSpec(
+          'actual',
+          'Фактический остаток, ₽',
+          value: balance.toStringAsFixedKopecks(),
+          monetary: true,
+          prominent: true,
+        ),
+        FieldSpec('date', 'Дата', isDate: true, value: today),
+        const FieldSpec('note', 'Пояснение'),
+      ],
+      (v) => repo.change((b) {
+        final type = AccountType.values.byName(v['kind']!);
+        final actual = money(v['actual']!);
+        if (b.record(account.entity).id != account.id ||
+            balance != b.balance(account.entity)) {
+          throw const FormatException('Счёт изменился. Откройте его заново.');
+        }
+        if (type != account.accountType) {
+          b.changeAccountType(account.entity, type);
+          if (actual == b.balance(account.entity)) return;
+        }
+        b.reconcile(account.entity, actual, v['date']!, note: v['note']!);
+      }),
+      icon: Icons.fact_check_outlined,
+      description: account.terms == null
+          ? 'При смене типа история сохранится.'
+          : 'Смена типа отключит расчёт процентов. История сохранится.',
+    );
+  }
+
   Future<void> export() async {
     try {
       final bytes = utf8.encode(
@@ -1530,10 +1577,19 @@ class _BudgetPageState extends State<BudgetPage> {
         for (final issue in b.receiptProblems) Text(issue),
         if (widget.page == 6)
           AccountsView(
-            budget: b,
+            repository: repo,
             now: now,
             onAccount: account,
             onReconcile: reconcile,
+            onMove: (account, withdraw) => showDialog<void>(
+              context: context,
+              builder: (_) => SavingsDialog(
+                repository: repo,
+                savings: account,
+                withdraw: withdraw,
+                initialAccount: lastAccount,
+              ),
+            ),
             buffer: BufferPanel(repository: repo),
             operations: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1677,6 +1733,8 @@ class _PurchasePanelState extends State<PurchasePanel> {
                   decoration: console
                       ? signalInput(context)
                       : const InputDecoration(labelText: 'Сумма, ₽'),
+                  inputFormatters: const [MoneyInputFormatter()],
+                  selectAllOnFocus: true,
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
@@ -1801,7 +1859,7 @@ class _PurchasePanelState extends State<PurchasePanel> {
                 if (!r.fresh) const Text('Проверьте, что все операции внесены'),
                 for (final reason in r.reasons)
                   Text(reason, style: Theme.of(context).textTheme.bodyMedium),
-                if (r.allowed && b.records('account').isNotEmpty)
+                if (r.allowed && b.everydayAccounts.isNotEmpty)
                   OutlinedButton.icon(
                     onPressed: () => widget.onRecord(
                       money(amount.text),
@@ -1933,7 +1991,7 @@ class ConflictOption extends StatelessWidget {
       'operation' =>
         '${operationLabels[d['type']] ?? 'Операция'} · ${rub(d['amount'] as int)} · ${d['category']}',
       'account' =>
-        '${d['name']} · начальный остаток ${rub(d['opening'] as int)}',
+        '${d['name']} · ${version.accountType.label} · начальный остаток ${rub(d['opening'] as int)}',
       'plan' => 'План ${d['month']} · ${rub(d['total'] as int)}',
       'payment' => '${d['name']} · ${rub(d['amount'] as int)}',
       'goal' => 'Цель «${d['name']}» · ${rub(d['target'] as int)}',
@@ -1951,6 +2009,14 @@ class ConflictOption extends StatelessWidget {
       _ => 'Запись бюджета',
     };
     final details = <String>[
+      if (version.terms case final t?) ...[
+        '${t.rate.toStringAsFixedKopecks()}% годовых · ${t.start} — ${t.end ?? "без срока"}',
+        '${t.payout.label}${t.payout == Payout.monthly ? " · день ${t.day}" : ""} · ${t.minimum ? "минимум за месяц" : "ежедневный остаток"}',
+        t.target == null
+            ? 'Капитализация'
+            : 'Выплата на ${budget.record(t.target!).accountLabel}',
+        '${t.topUp ? "С пополнением" : "Без пополнения"} · ${t.withdraw ? "со снятием" : "без снятия"}',
+      ],
       if (d['date'] != null) 'Дата ${d['date']}',
       if (d['account'] != null)
         'Счёт ${budget.record(d['account'] as String).data['name']}',
@@ -2101,7 +2167,7 @@ class BufferPanel extends StatelessWidget {
                 'buffer-target',
                 'Подушка, ₽ (0 — отключить)',
                 value: b.bufferTarget.toStringAsFixedKopecks(),
-                numeric: true,
+                monetary: true,
               ),
               FieldSpec(
                 'buffer-goal',

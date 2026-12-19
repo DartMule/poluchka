@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'money_input.dart';
 import 'dashboard.dart';
 import 'design_system.dart';
 import 'repository.dart';
@@ -132,8 +133,10 @@ class _PlanDialogState extends State<PlanDialog> {
           label: '${monthNames[date.month - 1]} ${date.year} · На месяц, ₽',
           child: TextFormField(
             key: const Key('total'),
-            initialValue: total,
+            initialValue: moneyInputText(total),
             enabled: !busy,
+            inputFormatters: const [MoneyInputFormatter()],
+            selectAllOnFocus: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             style: theme.textTheme.headlineSmall,
             decoration: console
@@ -170,8 +173,10 @@ class _PlanDialogState extends State<PlanDialog> {
               label: 'Лимит, ₽',
               child: TextFormField(
                 key: Key('limit-amount-$i'),
-                initialValue: row.amount,
+                initialValue: moneyInputText(row.amount),
                 enabled: !busy,
+                inputFormatters: const [MoneyInputFormatter()],
+                selectAllOnFocus: true,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),

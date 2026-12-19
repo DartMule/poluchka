@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'budget.dart';
+import 'money_input.dart';
 import 'dashboard.dart';
 import 'design_system.dart';
 import 'entry_dialog.dart';
@@ -59,7 +60,7 @@ class _LimitTransferDialogState extends State<LimitTransferDialog> {
             'proposal',
             'Перенос из «${widget.source}» в «${widget.destination}», ₽',
             value: input,
-            numeric: true,
+            monetary: true,
           ),
         ],
         save: (v) => transfer(v['proposal']!),
@@ -86,8 +87,10 @@ class _LimitTransferDialogState extends State<LimitTransferDialog> {
         children: [
           TextFormField(
             key: const Key('proposal'),
-            initialValue: input,
+            initialValue: moneyInputText(input),
             enabled: !busy,
+            inputFormatters: const [MoneyInputFormatter()],
+            selectAllOnFocus: true,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             style: theme.textTheme.headlineMedium?.copyWith(
               color: colors.primary,
