@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'plan_dialog.dart';
 import 'appearance.dart';
+import 'macos_update.dart';
 import 'console_pickers.dart';
 import 'limit_transfer_dialog.dart';
 import 'budget.dart';
@@ -1536,6 +1537,7 @@ class _BudgetPageState extends State<BudgetPage> {
                     ),
                   ],
                 ),
+                if (Platform.isMacOS) const MacUpdatePanel(),
                 ContentSection(
                   title: 'Конфликты изменений',
                   icon: Icons.verified_outlined,
