@@ -37,8 +37,9 @@ class _StatementDialogState extends State<StatementDialog> {
         ],
       );
       if (file == null) return;
-      if (await file.length() > 2000000)
+      if (await file.length() > 2000000) {
         throw const FormatException('Файл больше 2 МБ');
+      }
       rows = parseStatement(utf8.decode(await file.readAsBytes()));
     } on FormatException catch (e) {
       error = e.message;
@@ -54,10 +55,11 @@ class _StatementDialogState extends State<StatementDialog> {
     setState(() => busy = true);
     try {
       await widget.repository.change((b) {
-        if (newRows(b, id, preview).length != preview.length)
+        if (newRows(b, id, preview).length != preview.length) {
           throw const FormatException(
             'История изменилась. Проверьте строки снова.',
           );
+        }
         for (final row in preview) {
           b.operation(
             row.amount < 0 ? 'expense' : 'income',
@@ -71,13 +73,14 @@ class _StatementDialogState extends State<StatementDialog> {
       });
       if (mounted) Navigator.pop(context, preview.length);
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           error = e is FormatException
               ? e.message
               : 'Не удалось сохранить выписку';
           busy = false;
         });
+      }
     }
   }
 
@@ -110,11 +113,12 @@ class _StatementDialogState extends State<StatementDialog> {
                 value: id,
                 items: accounts,
                 onChanged: (v) {
-                  if (!busy)
+                  if (!busy) {
                     setState(() {
                       account = v;
                       excluded.clear();
                     });
+                  }
                 },
               ),
               TextButton(

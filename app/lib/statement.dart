@@ -67,8 +67,9 @@ List<StatementRow> parseStatement(String csv) {
   for (final (i, line) in lines.skip(1).indexed) {
     try {
       final values = _fields(line, sep);
-      if (values.length != header.length)
+      if (values.length != header.length) {
         throw const FormatException('Проверьте столбцы');
+      }
       final d = Map.fromIterables(header, values);
       if (!['RUB', 'RUR', '₽'].contains(d['валюта']?.toUpperCase() ?? 'RUB')) {
         throw const FormatException('Допустимы только рубли');
