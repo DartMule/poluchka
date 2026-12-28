@@ -20,6 +20,7 @@ import 'interest_panel.dart';
 import 'design_system.dart';
 import 'kopi_mascot.dart';
 import 'dashboard.dart';
+import 'review_insights.dart';
 import 'quick_expenses.dart';
 import 'budget_views.dart';
 import 'repository.dart';
@@ -1978,7 +1979,8 @@ class Companion extends StatelessWidget {
   Widget build(BuildContext context) {
     final reviews = budget.records('review').length,
         goals = budget.records('contribution').length;
-    final text = reviews + goals == 0
+    final insights = reviewInsights(budget, DateTime.now());
+    final text = insights.isNotEmpty ? insights.join('\n\n') : reviews + goals == 0
         ? 'Копи рядом. Можно начать с одного небольшого шага.'
         : 'Копи замечает ваш прогресс: обзоров $reviews, пополнений целей $goals. Спасибо за внимание к себе.';
     return Semantics(
