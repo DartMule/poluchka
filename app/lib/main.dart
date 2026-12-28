@@ -20,6 +20,7 @@ import 'interest_panel.dart';
 import 'design_system.dart';
 import 'kopi_mascot.dart';
 import 'dashboard.dart';
+import 'quick_expenses.dart';
 import 'budget_views.dart';
 import 'repository.dart';
 import 'reminders.dart';
@@ -1288,6 +1289,10 @@ class _BudgetPageState extends State<BudgetPage> {
                 child: AppPage(
                   children: [
                     BudgetDashboard(
+                      quickExpenses: QuickExpenses(repository: repo, onSaved: (saved) => setState(() {
+                      lastExpense = saved;
+                      month = monthKey(DateTime.now());
+                    })),
                       budget: b,
                       now: now,
                       month: month,

@@ -50,6 +50,7 @@ class BudgetDashboard extends StatelessWidget {
   final ValueChanged<String> onMonth;
   final ValueChanged<int> onNavigate;
   final ValueChanged<Revision> onOperation;
+  final Widget? quickExpenses;
   final ValueChanged<Revision>? onRepeat;
   final VoidCallback onAccount;
   final VoidCallback? onExpense, onIncome, onPlan, onExpected;
@@ -62,6 +63,7 @@ class BudgetDashboard extends StatelessWidget {
     required this.onMonth,
     required this.onNavigate,
     required this.onOperation,
+    this.quickExpenses,
     this.onRepeat,
     required this.onAccount,
     this.onExpense,
@@ -440,6 +442,7 @@ class BudgetDashboard extends StatelessWidget {
                 title: 'Последние операции',
                 onAll: () => onNavigate(1),
               ),
+              if (quickExpenses != null) quickExpenses!,
               if (recent.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),

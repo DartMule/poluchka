@@ -78,6 +78,17 @@ class Repository extends ChangeNotifier {
   String? syncedAt;
   Future<void> _pending = Future.value();
   Future<void>? _syncing;
+  Set<String> _favorites = {};
+  bool favorite(String id) => _favorites.contains(id);
+
+  Future<void> toggleFavorite(String id) => _serial(() async {
+    final updated = {..._favorites};
+    if (!updated.remove(id)) updated.add(id);
+    await _save(budgetId, budget, syncedAt, favorites: updated);
+    _favorites = updated;
+    notifyListeners();
+  });
+
   String? _cursor;
   Set<String> _remoteIds = {};
   bool get hasPendingChanges =>
@@ -112,6 +123,7 @@ class Repository extends ChangeNotifier {
     final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     budget = Budget.fromJson(data['events'] as List);
     _remoteIds = Set<String>.from(data['remoteIds'] as List? ?? []);
+    _favorites = Set<String>.from(data['favorites'] as List? ?? []);
     _cursor = data['cursor'] as String?;
     syncedAt = data['syncedAt'] as String?;
     session = saved;
@@ -147,9 +159,11 @@ class Repository extends ChangeNotifier {
     }, token: auth['token'] as String);
     final id = auth['budget'] as String, file = _file(id);
     var next = Budget();
+    var favorites = <String>{};
     if (await file.exists()) {
       final cached =
           jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      favorites = Set<String>.from(cached['favorites'] as List? ?? []);
       next = Budget.fromJson(cached['events'] as List);
     }
     next.merge(
@@ -162,9 +176,10 @@ class Repository extends ChangeNotifier {
     _remoteIds = (response['events'] as List)
         .map((e) => e['id'] as String)
         .toSet();
-    await _save(id, next, at);
+    await _save(id, next, at, favorites: favorites);
     final newSession = <String, dynamic>{...auth, 'server': server};
     await credentials.write(key: _key, value: jsonEncode(newSession));
+    _favorites = favorites;
     session = newSession;
     budget = next;
     syncedAt = at;
@@ -172,6 +187,7 @@ class Repository extends ChangeNotifier {
   });
   Future<void> logout() => _serial(() async {
     await credentials.delete(key: _key);
+    _favorites = {};
     session = null;
     budget = Budget();
     syncedAt = null;
@@ -238,6 +254,7 @@ class Repository extends ChangeNotifier {
     Budget next,
     String? at, {
     Set<String>? remote,
+    Set<String>? favorites,
     String? cursor,
   }) async {
     final file = _file(id), temporary = File('${_file(id).path}.tmp');
@@ -247,6 +264,7 @@ class Repository extends ChangeNotifier {
         'version': 1,
         'events': next.toJson(),
         'syncedAt': at,
+        'favorites': (favorites ?? _favorites).toList(),
         'remoteIds': (remote ?? _remoteIds).toList(),
         'cursor': remote == null ? _cursor : cursor,
       }),
