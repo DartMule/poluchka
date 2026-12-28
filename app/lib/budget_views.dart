@@ -184,7 +184,8 @@ class HistoryView extends StatefulWidget {
 bool matchesHistory(Revision op, String query) {
   final d = op.data;
   final date = (d['date'] as String).split('-').reversed.join('.');
-  final text = '${d['category']} ${d['note'] ?? ''} ${d['date']} $date'.toLowerCase();
+  final text = '${d['category']} ${d['note'] ?? ''} ${d['date']} $date'
+      .toLowerCase();
   final q = query.trim().toLowerCase();
   if (text.contains(q)) return true;
   try {
@@ -199,7 +200,14 @@ class _HistoryViewState extends State<HistoryView> {
   String? kind;
   @override
   Widget build(BuildContext context) {
-    final HistoryView(:budget, :operations, :labels, :month, :onMonth, :onOperation) = widget;
+    final HistoryView(
+      :budget,
+      :operations,
+      :labels,
+      :month,
+      :onMonth,
+      :onOperation,
+    ) = widget;
     final now = DateTime.now();
     final yesterday = DateTime(now.year, now.month, now.day - 1);
     final refunds = budget.receiptTotal(month, 'refund');
@@ -218,16 +226,29 @@ class _HistoryViewState extends State<HistoryView> {
         children: [
           MonthControl(month: month, onMonth: onMonth),
           TextField(
-            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Поиск за месяц', hintText: 'Категория, заметка, дата или сумма'),
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              labelText: 'Поиск за месяц',
+              hintText: 'Категория, заметка, дата или сумма',
+            ),
             onChanged: (value) => setState(() => query = value),
           ),
-          Wrap(spacing: 6, children: [
-            for (final entry in labels.entries)
-              if (operations.any((op) => op.data['type'] == entry.key) || kind == entry.key)
-                ChoiceChip(label: Text(entry.value), selected: kind == entry.key,
-                  onSelected: (selected) => setState(() => kind = selected ? entry.key : null)),
-          ]),
-          if (query.isNotEmpty || kind != null) const Text('Итоги за весь месяц'),
+          Wrap(
+            spacing: 6,
+            children: [
+              for (final entry in labels.entries)
+                if (operations.any((op) => op.data['type'] == entry.key) ||
+                    kind == entry.key)
+                  ChoiceChip(
+                    label: Text('Тип · ${entry.value}'),
+                    selected: kind == entry.key,
+                    onSelected: (selected) =>
+                        setState(() => kind = selected ? entry.key : null),
+                  ),
+            ],
+          ),
+          if (query.isNotEmpty || kind != null)
+            const Text('Итоги за весь месяц'),
           MetricPanel(
             children: [
               MoneyMetric.inline(
