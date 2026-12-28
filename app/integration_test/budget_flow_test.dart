@@ -13,6 +13,16 @@ void main() {
   testWidgets(
     'два устройства: Telegram, автономный ввод, перезапуск, синхронизация и конфликт',
     (tester) async {
+      Future<void> tapVisible(Finder target) async {
+        await tester.pumpAndSettle();
+        if (target.hitTestable().evaluate().isEmpty) {
+          await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(target);
+      }
+
+      debugPrint('Подготовка тестового бюджета');
       final base = await getApplicationSupportDirectory();
       final dir = await Directory(
         '${base.path}/integration-${newId()}',
@@ -26,10 +36,10 @@ void main() {
       final telegramId = DateTime.now().millisecondsSinceEpoch;
       Future<void> openSection(String label) async {
         if (['Счета', 'Настройки', 'Проверить покупку'].contains(label)) {
-          await tester.tap(find.byTooltip('Профиль и настройки'));
+          await tapVisible(find.byTooltip('Профиль и настройки'));
           await tester.pumpAndSettle();
         }
-        await tester.tap(find.text(label).last);
+        await tapVisible(find.text(label).last);
         await tester.pumpAndSettle();
       }
 
@@ -43,7 +53,7 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Настройки сервера'));
+        await tapVisible(find.text('Настройки сервера'));
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const Key('server')), server);
         final mail = await api.post('/test-telegram-code', {
@@ -59,46 +69,43 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Войти'));
+        await tapVisible(find.text('Войти'));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('spending-capacity')), findsOneWidget);
       }
 
+      debugPrint('Вход первого клиента');
       await login(a);
-      await tester.tap(find.text('Добавить счёт'));
+      await tapVisible(find.text('Добавить счёт'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('name')), 'Карта');
       await tester.enterText(find.byKey(const Key('opening')), '1000,01');
-      await tester.tap(find.text('Сохранить'));
+      await tapVisible(find.text('Сохранить'));
       await tester.pumpAndSettle();
       await a.sync();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
+      debugPrint('Вход второго клиента');
       await login(c);
       expect(c.budget.total, 100001);
       await openSection('Счета');
       await api.post('/test-network', {'offline': true});
-      await tester.tap(find.text('Добавить счёт'));
+      await tapVisible(find.text('Добавить счёт'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('name')), 'Кошелёк');
-      await tester.tap(find.text('Наличные').last);
+      await tapVisible(find.text('Наличные').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Сохранить'));
+      await tapVisible(find.text('Сохранить'));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Записать расход'));
+      await tapVisible(find.text('Записать расход'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('amount')), '100,01');
       await tester.enterText(find.byKey(const Key('category')), 'Еда');
-      await tester.tap(find.text('Сохранить'));
+      await tapVisible(find.text('Сохранить'));
       await tester.pumpAndSettle();
-      expect(
-        find.descendant(
-          of: find.byKey(const Key('total')),
-          matching: find.text('900 ₽'),
-        ),
-        findsOneWidget,
-      );
+      expect(c.budget.total, 90000);
+      expect(tester.widget<Text>(find.byKey(const Key('total'))).data, '900 ₽');
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
       final restarted = Repository(c.directory);
@@ -109,16 +116,16 @@ void main() {
       await openSection('Счета');
 
       expect(restarted.budget.records('account').length, 2);
-      await tester.tap(find.text('Перевести между счетами'));
+      await tapVisible(find.text('Перевести между счетами'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('amount')), '25');
       await tester.ensureVisible(find.byKey(const Key('to')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('to')));
+      await tapVisible(find.byKey(const Key('to')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Кошелёк').last);
+      await tapVisible(find.text('Кошелёк').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Сохранить'));
+      await tapVisible(find.text('Сохранить'));
       await tester.pumpAndSettle();
       expect(restarted.budget.total, 90000);
       await api.post('/test-network', {'offline': false});
@@ -137,14 +144,15 @@ void main() {
       await restarted.sync();
       await a.sync();
       expect(a.budget.heads[id]!.length, 2);
+      debugPrint('Переход к настройкам');
       await openSection('Настройки');
-      await tester.ensureVisible(find.text('Выбрать').first);
-      await tester.tap(find.text('Выбрать').first);
+      await tapVisible(find.text('Выбрать').first);
       await tester.pumpAndSettle();
       await restarted.sync();
       await a.sync();
       expect(restarted.budget.conflicts, isEmpty);
       Future<void> tap(String text) async {
+        debugPrint('Действие: $text');
         final target = find.text(text);
         if (target.evaluate().isEmpty) {
           await tester.scrollUntilVisible(
@@ -155,7 +163,7 @@ void main() {
         }
         await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
         await tester.pumpAndSettle();
-        await tester.tap(target);
+        await tapVisible(target);
         await tester.pumpAndSettle();
       }
 
@@ -183,10 +191,14 @@ void main() {
       }
       await tap('Сохранить');
       expect(restarted.budget.remaining(month), anyOf(10000, 20000));
+      final incomeDay = DateTime.now().add(const Duration(days: 10));
+      if (monthKey(incomeDay) != month && incomeDay.day != 1) {
+        await restarted.change((b) => b.plan(monthKey(incomeDay), 10000, {}));
+      }
       await tap('Добавить ожидаемый доход');
       await fill({
         'amount': '1000',
-        'date': dateKey(DateTime.now().add(const Duration(days: 10))),
+        'date': dateKey(incomeDay),
       });
       await tap('Добавить цель');
       await fill({
@@ -198,7 +210,7 @@ void main() {
         ValueKey('goal:${restarted.budget.records('goal').single.entity}'),
       );
       await tester.ensureVisible(goalTile);
-      await tester.tap(goalTile);
+      await tapVisible(goalTile);
       await tester.pumpAndSettle();
       await fill({'amount': '10', 'date': today});
       expect(
@@ -230,7 +242,7 @@ void main() {
       expect(find.text('Не хватает лимита категории'), findsOneWidget);
       final proposal = find.textContaining('Из «Дом»');
       await tester.ensureVisible(proposal);
-      await tester.tap(proposal);
+      await tapVisible(proposal);
       await tester.pumpAndSettle();
       await tap('Сохранить');
       expect(restarted.budget.limits(month)['Кафе'], 10000);
@@ -243,11 +255,12 @@ void main() {
       await tap('Обзор');
       expect(restarted.budget.records('review').length, 1);
       expect(
-        find.textContaining('обзоров 1, пополнений целей 1'),
+        find.textContaining('При темпе взносов за 90 дней'),
         findsOneWidget,
       );
+      debugPrint('Переход к настройкам');
       await openSection('Настройки');
-      await tester.tap(find.text('Анимации'));
+      await tapVisible(find.text('Анимации'));
       await tester.pumpAndSettle();
       expect(restarted.budget.preferences['animations'], false);
       final reminders = Reminders();
