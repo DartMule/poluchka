@@ -715,6 +715,38 @@ class _BudgetPageState extends State<BudgetPage> {
     }
   }
 
+  Future<void> setup() async {
+    final current = monthKey(DateTime.now());
+    final steps = <(String, Future<void> Function(), bool Function())>[
+      ('Счёт для повседневных расходов', account, () => b.everydayAccounts.isNotEmpty),
+      ('Следующее поступление', () => expected(), () => b.nextIncome(DateTime.now()) != null),
+      ('Месячный план', () => editPlan(current), () => b.monthPlan(current) != null),
+      ('Обязательный платёж', payment, () => b.records('payment').isNotEmpty),
+    ];
+    for (final (index, step) in steps.indexed) {
+      if (!mounted || !repo.signedIn) return;
+      if (step.$3()) continue;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: Text('Шаг ${index + 1} из ${steps.length}'),
+          content: Text(step.$1),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('Завершить')),
+            if (index > 0) TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Пропустить')),
+            FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Заполнить')),
+          ],
+        ),
+      );
+      if (!mounted || proceed == null) return;
+      if (proceed) {
+        await step.$2();
+        if (!mounted || !step.$3()) return;
+      }
+    }
+  }
+
   Future<void> account() => edit(
     context,
     'Новый счёт',
@@ -1304,6 +1336,7 @@ class _BudgetPageState extends State<BudgetPage> {
                       onOperation: operation,
                       onRepeat: (source) => enterOperation(repeat: source),
                       onAccount: account,
+                      onSetup: setup,
                       onExpense: operation,
                       onIncome: () => operation(null, 'income'),
                       onPlan: () => editPlan(monthKey(now)),
@@ -1518,6 +1551,7 @@ class _BudgetPageState extends State<BudgetPage> {
                   title: 'Данные и синхронизация',
                   icon: Icons.cloud_done_outlined,
                   children: [
+                    TextButton.icon(onPressed: setup, icon: const Icon(Icons.checklist), label: const Text('Настроить бюджет по шагам')),
                     DetailRow(
                       icon: Icons.sync,
                       title: 'Последняя синхронизация',

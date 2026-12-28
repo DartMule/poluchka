@@ -53,6 +53,7 @@ class BudgetDashboard extends StatelessWidget {
   final Widget? quickExpenses;
   final ValueChanged<Revision>? onRepeat;
   final VoidCallback onAccount;
+  final VoidCallback? onSetup;
   final VoidCallback? onExpense, onIncome, onPlan, onExpected;
   final Map<String, String> operationLabels;
   const BudgetDashboard({
@@ -66,6 +67,7 @@ class BudgetDashboard extends StatelessWidget {
     this.quickExpenses,
     this.onRepeat,
     required this.onAccount,
+    this.onSetup,
     this.onExpense,
     this.onIncome,
     this.onPlan,
@@ -103,6 +105,8 @@ class BudgetDashboard extends StatelessWidget {
                   icon: const Icon(Icons.add),
                   label: const Text('Добавить счёт'),
                 ),
+                if (onSetup != null)
+                  TextButton.icon(icon: const Icon(Icons.checklist), label: const Text('Настроить бюджет по шагам'), onPressed: onSetup),
                 const Divider(height: 1),
                 const SignalLabel(
                   'Прогноз расходов',
