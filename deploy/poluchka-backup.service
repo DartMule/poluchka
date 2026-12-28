@@ -1,0 +1,11 @@
+[Unit]
+Description=Резервная копия Получки с проверкой восстановления
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/poluchka
+EnvironmentFile=/etc/poluchka-backup.env
+ExecStart=/opt/poluchka/deploy/offsite-backup.sh
+TimeoutStartSec=45min
