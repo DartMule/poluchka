@@ -20,6 +20,7 @@ import 'interest_panel.dart';
 import 'design_system.dart';
 import 'kopi_mascot.dart';
 import 'dashboard.dart';
+import 'statement_dialog.dart';
 import 'review_insights.dart';
 import 'quick_expenses.dart';
 import 'budget_views.dart';
@@ -1563,6 +1564,17 @@ class _BudgetPageState extends State<BudgetPage> {
                       'Счетов: ${b.records('account').length} · операций: ${b.records('operation', includeCancelled: true).length}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    if (spendingAccounts.isNotEmpty)
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final count = await showDialog<int>(context: context, builder: (_) => StatementDialog(repository: repo));
+                          if (context.mounted && count != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Добавлено операций: $count')));
+                          }
+                        },
+                        icon: const Icon(Icons.upload_file),
+                        label: const Text('Загрузить выписку CSV'),
+                      ),
                     OutlinedButton.icon(
                       onPressed: export,
                       icon: const Icon(Icons.file_download_outlined, size: 18),
