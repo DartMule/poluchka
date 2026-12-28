@@ -4,6 +4,7 @@ import 'design_system.dart';
 import 'dashboard.dart';
 import 'budget_views.dart';
 import 'entry_dialog.dart';
+import 'money_input.dart';
 
 class CashFlowPanel extends StatefulWidget {
   final Budget budget;
@@ -29,10 +30,13 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
       ),
     ),
   );
-  bool expanded = false;
+  bool expanded = false, important = false;
+  final extra = TextEditingController();
+  int delay = 0;
   String scenario = 'confirmed';
   @override
   void dispose() {
+    extra.dispose();
     end.dispose();
     super.dispose();
   }
@@ -49,6 +53,8 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
           parseDate(end.text.trim()),
           scenario: key,
           purchaseCost: widget.purchaseCost,
+          delayDays: delay,
+          extraCost: extra.text.isEmpty ? 0 : money(extra.text),
         );
       }
       forecast = comparisons[scenario];
@@ -85,6 +91,24 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
             onChanged: (_) => setState(() {}),
           ),
         ),
+        SignalDisclosure(
+          title: const Text('Что, если доход задержится или появятся расходы?'),
+          children: [
+            FormSelect(
+              label: 'Перенести поступления ближайшего дня дохода',
+              value: '$delay',
+              items: const {'0': 'Без задержки', '3': 'На 3 дня', '7': 'На неделю', '14': 'На две недели'},
+              onChanged: (value) => setState(() => delay = int.parse(value)),
+            ),
+            TextField(controller: extra, inputFormatters: const [MoneyInputFormatter()],
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Сверх плана сегодня, ₽', hintText: 'Например, расходы на отпуск'),
+              onChanged: (_) => setState(() {})),
+          ],
+        ),
+        if (delay != 0 || extra.text.isNotEmpty)
+          TextButton.icon(icon: const Icon(Icons.refresh), label: Text('Сбросить сценарий · +$delay дн. · ${extra.text.isEmpty ? 0 : extra.text} ₽'),
+            onPressed: () => setState(() {delay = 0; extra.clear();})),
         FormSelect(
           key: const Key('cash-scenario'),
           label: 'Сценарий премий',
@@ -150,7 +174,7 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
           for (final item in forecast.incomes)
             DetailRow(
               icon: Icons.south_west,
-              title: budgetDate(item.data['date'] as String),
+              title: budgetDate(forecast.dates[item.entity]!),
               value: dashboardMoney(
                 widget.budget.expectedDifference(item.entity),
               ),
@@ -176,7 +200,10 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
             ),
           ),
           if (expanded)
+            FilterChip(label: const Text('Только поступления, платежи и дефицит'), selected: important, onSelected: (value) => setState(() => important = value)),
+          if (expanded)
             for (final day in forecast.days)
+              if (!important || day.incoming > 0 || (day.available ?? 0) < 0 || day.payment > 0)
               DetailRow(
                 key: ValueKey('cash-day:${day.date}'),
                 icon: Icons.event_outlined,

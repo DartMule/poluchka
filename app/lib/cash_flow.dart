@@ -8,7 +8,7 @@ const forecastScenarios = {
 
 class CashDay {
   final String date;
-  final int incoming, outgoing;
+  final int incoming, outgoing, payment;
   final int? balance, available;
   final List<String> reasons;
   CashDay(
@@ -17,7 +17,7 @@ class CashDay {
     this.outgoing,
     this.balance,
     this.available,
-    this.reasons,
+    this.reasons, [this.payment = 0]
   );
 }
 
@@ -25,7 +25,8 @@ class CashForecast {
   final List<CashDay> days;
   final List<Revision> incomes;
   final List<String> problems;
-  CashForecast(this.days, this.incomes, this.problems);
+  final Map<String, String> dates;
+  CashForecast(this.days, this.incomes, this.problems, [this.dates = const {}]);
   CashDay? get firstGap =>
       days.where((e) => e.available != null && e.available! < 0).firstOrNull;
 }
@@ -36,8 +37,11 @@ extension CashPlanning on Budget {
     DateTime through, {
     String scenario = 'confirmed',
     int purchaseCost = 0,
+    int extraCost = 0,
+    int delayDays = 0,
   }) {
     if (!forecastScenarios.containsKey(scenario) ||
+        delayDays < 0 || delayDays > 31 || extraCost < 0 || extraCost > maxMoney ||
         purchaseCost < 0 ||
         purchaseCost > maxMoney) {
       throw const FormatException('Проверьте сценарий и стоимость покупки');
@@ -58,6 +62,13 @@ extension CashPlanning on Budget {
     if (conflicts.isNotEmpty || bufferOverlap) {
       problems.add('Разрешите конфликты и пересечение резервов');
     }
+    final next = nextIncome(start);
+    final dates = <String,String>{};
+    String effective(Revision e) {
+      final original = e.data['date'] as String;
+      return dates[e.entity] = next != null && dateKey(next) == original
+        ? dateKey(DateTime(next.year, next.month, next.day + delayDays)) : original;
+    }
     final incomes = expectations
         .where(
           (e) =>
@@ -65,13 +76,13 @@ extension CashPlanning on Budget {
               e.data['suppressed'] != true &&
               included(e) &&
               expectedDifference(e.entity) > 0 &&
-              (e.data['date'] as String).compareTo(dateKey(end)) <= 0,
+              effective(e).compareTo(dateKey(end)) <= 0,
         )
         .toList();
     final due = <String, List<Map<String, dynamic>>>{},
         incoming = <String, List<Revision>>{};
     for (final e in incomes) {
-      final date = e.data['date'] as String;
+      final date = dates[e.entity]!;
       if (date.compareTo(dateKey(start)) < 0) {
         problems.add('Задержано ${e.data['date']}: уточните дату ${e.entity}');
         continue;
@@ -85,7 +96,7 @@ extension CashPlanning on Budget {
           : p['date'] as String;
       (due[date] ??= []).add(p);
     }
-    int cash = everydayTotal - purchaseCost;
+    int cash = everydayTotal - purchaseCost - extraCost;
     int protected =
         records('goal').fold<int>(0, (sum, e) => sum + saved(e.entity)) +
         max(0, bufferTarget - (bufferGoal == null ? 0 : saved(bufferGoal!)));
@@ -99,6 +110,7 @@ extension CashPlanning on Budget {
     ) {
       final key = dateKey(date),
           reasons = <String>[
+            if (date == start && extraCost > 0) 'Дополнительно сегодня сверх плана ${rub(extraCost)}',
             if (date == start && purchaseCost > 0)
               'Покупка сегодня ${rub(purchaseCost)}; месячный план уменьшен на ту же сумму',
           ];
@@ -135,6 +147,7 @@ extension CashPlanning on Budget {
           (plan * (elapsed + 1) + count - 1) ~/ count -
           (plan * elapsed + count - 1) ~/ count;
       elapsed++;
+      final everyday = spent;
       if (spent > 0) reasons.add('Повседневный план ${rub(spent)}');
       for (final p in due[key] ?? <Map<String, dynamic>>[]) {
         spent += p['amount'] as int;
@@ -155,9 +168,10 @@ extension CashPlanning on Budget {
           known ? cash : null,
           known ? cash - protected : null,
           reasons,
+          spent - everyday,
         ),
       );
     }
-    return CashForecast(days, incomes, problems);
+    return CashForecast(days, incomes, problems, dates);
   }
 }

@@ -4,6 +4,15 @@ import 'package:poluchka_app/cash_flow_panel.dart';
 import 'package:poluchka_app/budget.dart';
 
 void main() {
+  test('Задержка и отпуск меняют только прогноз', () {
+    final b = Budget()..account('Карта', 1000)..plan('2026-11', 0, {})..expected(2000, '2026-11-02');
+    final start = DateTime(2026, 11);
+    final forecast = b.cashForecast(start, DateTime(2026, 11, 5), delayDays: 3, extraCost: 1500);
+    expect(forecast.days.first.balance, -500);
+    expect(forecast.days.last.incoming, 2000);
+    expect(b.total, 1000);
+    expect(b.nextIncome(start), DateTime(2026, 11, 2));
+  });
   testWidgets('календарь показывает дату нехватки и раскрывает дни', (
     tester,
   ) async {
