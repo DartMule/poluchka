@@ -161,7 +161,7 @@ class _MonthPickerState extends State<_MonthPicker> {
   }
 }
 
-class HistoryView extends StatelessWidget {
+class HistoryView extends StatefulWidget {
   final Budget budget;
   final String month;
   final List<Revision> operations;
@@ -178,13 +178,36 @@ class HistoryView extends StatelessWidget {
     required this.onOperation,
   });
   @override
+  State<HistoryView> createState() => _HistoryViewState();
+}
+
+bool matchesHistory(Revision op, String query) {
+  final d = op.data;
+  final date = (d['date'] as String).split('-').reversed.join('.');
+  final text = '${d['category']} ${d['note'] ?? ''} ${d['date']} $date'.toLowerCase();
+  final q = query.trim().toLowerCase();
+  if (text.contains(q)) return true;
+  try {
+    return money(q) == (d['amount'] as int).abs();
+  } on FormatException {
+    return false;
+  }
+}
+
+class _HistoryViewState extends State<HistoryView> {
+  String query = '';
+  String? kind;
+  @override
   Widget build(BuildContext context) {
+    final HistoryView(:budget, :operations, :labels, :month, :onMonth, :onOperation) = widget;
     final now = DateTime.now();
     final yesterday = DateTime(now.year, now.month, now.day - 1);
     final refunds = budget.receiptTotal(month, 'refund');
     final reimbursements = budget.receiptTotal(month, 'reimbursement');
     final groups = <String, List<Revision>>{};
     for (final op in operations) {
+      if (kind != null && op.data['type'] != kind) continue;
+      if (!matchesHistory(op, query)) continue;
       groups.putIfAbsent(op.data['date'] as String, () => []).add(op);
     }
     return AdaptiveColumns(
@@ -194,6 +217,17 @@ class HistoryView extends StatelessWidget {
         spacing: 12,
         children: [
           MonthControl(month: month, onMonth: onMonth),
+          TextField(
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.search), labelText: 'Поиск за месяц', hintText: 'Категория, заметка, дата или сумма'),
+            onChanged: (value) => setState(() => query = value),
+          ),
+          Wrap(spacing: 6, children: [
+            for (final entry in labels.entries)
+              if (operations.any((op) => op.data['type'] == entry.key) || kind == entry.key)
+                ChoiceChip(label: Text(entry.value), selected: kind == entry.key,
+                  onSelected: (selected) => setState(() => kind = selected ? entry.key : null)),
+          ]),
+          if (query.isNotEmpty || kind != null) const Text('Итоги за весь месяц'),
           MetricPanel(
             children: [
               MoneyMetric.inline(
@@ -224,6 +258,8 @@ class HistoryView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
+          if (groups.isEmpty && operations.isNotEmpty)
+            const Text('Нет совпадений. Измените запрос или снимите фильтр.'),
           if (operations.isEmpty)
             const EmptyState(
               icon: Icons.receipt_long_outlined,
