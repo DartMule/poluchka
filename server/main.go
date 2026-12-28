@@ -328,20 +328,33 @@ func (s *server) handle(w http.ResponseWriter, r *http.Request, auth authInput, 
 			return
 		}
 		user := s.state.Users[session.Email]
-		events, err := mergeEvents(user.Events, in.Events)
-		if err != nil {
-			fail(w, 409, err.Error())
-			return
+		events := user.Events
+		if len(in.Events) > 0 {
+			merged, err := mergeEvents(events, in.Events)
+			if err != nil {
+				fail(w, 409, err.Error())
+				return
+			}
+			if len(merged) != len(events) {
+				previous := user
+				user.Events = merged
+				s.state.Users[session.Email] = user
+				if err = writeJSON(s.file, s.state); err != nil {
+					s.state.Users[session.Email] = previous
+					fail(w, 500, "storage unavailable")
+					return
+				}
+				events = merged
+			}
 		}
-		previous := user
-		user.Events = events
-		s.state.Users[session.Email] = user
-		if err = writeJSON(s.file, s.state); err != nil {
-			s.state.Users[session.Email] = previous
-			fail(w, 500, "storage unavailable")
-			return
+		cursor := r.Header.Get("X-Sync-Cursor")
+		start := 0
+		// После восстановления другой истории отдаём весь журнал.
+		var count int
+		if _, err := fmt.Sscanf(cursor, "%d:", &count); err == nil && count > 0 && count <= len(events) && syncCursor(events[:count]) == cursor {
+			start = count
 		}
-		reply(w, 200, map[string]any{"budget": user.Budget, "events": events, "at": now.Format(time.RFC3339)})
+		reply(w, 200, map[string]any{"budget": user.Budget, "events": events[start:], "at": now.Format(time.RFC3339), "delta": start > 0, "cursor": syncCursor(events)})
 	default:
 		fail(w, 404, "not found")
 	}
@@ -367,6 +380,14 @@ func (s *server) signIn(w http.ResponseWriter, email string, now time.Time) bool
 	reply(w, 200, map[string]string{"token": token, "budget": user.Budget, "email": email})
 	return true
 }
+func syncCursor(events []Event) string {
+	h := sha256.New()
+	for _, e := range events {
+		fmt.Fprintf(h, "%d:%s", len(e.ID), e.ID)
+	}
+	return fmt.Sprintf("%d:%x", len(events), h.Sum(nil))
+}
+
 func mergeEvents(existing, incoming []Event) ([]Event, error) {
 	result := append([]Event{}, existing...)
 	byID := map[string]Event{}

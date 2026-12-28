@@ -59,6 +59,16 @@ func TestLoginIsolationAndDurableSync(t *testing.T) {
 			t.Fatalf("idempotency: %s", w.Body.String())
 		}
 	}
+	for _, cursor := range []string{syncCursor([]Event{{ID: "v1"}}), "1:stale"} {
+		r := httptest.NewRequest("POST", "/sync", strings.NewReader(`{"events":[]}`))
+		r.Header.Set("Authorization", "Bearer "+alice["token"])
+		r.Header.Set("X-Sync-Cursor", cursor)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "account1") != (cursor == "1:stale") {
+			t.Fatal(w.Body.String())
+		}
+	}
 	if w := call("/sync", bob["token"], map[string]any{"events": []any{}}); strings.Contains(w.Body.String(), "account1") {
 		t.Fatal("data leak")
 	}

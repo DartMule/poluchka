@@ -28,6 +28,7 @@ class Api {
     String path,
     Map<String, dynamic> body, {
     String? token,
+    String? cursor,
   }) async {
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
@@ -37,6 +38,7 @@ class Api {
           .timeout(const Duration(seconds: 15));
       request.headers.contentType = ContentType.json;
       if (token != null) request.headers.set('Authorization', 'Bearer $token');
+      if (cursor != null) request.headers.set("X-Sync-Cursor", cursor);
       request.write(jsonEncode(body));
       final response = await request.close().timeout(
         const Duration(seconds: 20),
@@ -76,6 +78,7 @@ class Repository extends ChangeNotifier {
   String? syncedAt;
   Future<void> _pending = Future.value();
   Future<void>? _syncing;
+  String? _cursor;
   Set<String> _remoteIds = {};
   bool get hasPendingChanges =>
       budget.events.any((e) => !_remoteIds.contains(e.id));
@@ -109,6 +112,7 @@ class Repository extends ChangeNotifier {
     final data = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
     budget = Budget.fromJson(data['events'] as List);
     _remoteIds = Set<String>.from(data['remoteIds'] as List? ?? []);
+    _cursor = data['cursor'] as String?;
     syncedAt = data['syncedAt'] as String?;
     session = saved;
     notifyListeners();
@@ -154,6 +158,7 @@ class Repository extends ChangeNotifier {
           .toList(),
     );
     final at = response['at'] as String;
+    _cursor = response['cursor'] as String?;
     _remoteIds = (response['events'] as List)
         .map((e) => e['id'] as String)
         .toSet();
@@ -188,23 +193,31 @@ class Repository extends ChangeNotifier {
     final api = Api(Uri.parse(auth['server'] as String));
     final token = auth['token'] as String;
     Future<Set<String>> exchange(List<Revision> events) async {
-      final response = await api.post('/sync', {
-        'events': events.map((e) => e.toJson()).toList(),
-      }, token: token);
+      final response = await api.post(
+        '/sync',
+        {'events': events.map((e) => e.toJson()).toList()},
+        token: token,
+        cursor: _cursor,
+      );
       if (response['budget'] != auth['budget']) {
         throw const FormatException('Сервер вернул другой бюджет');
       }
       final incoming = (response['events'] as List)
           .map((e) => Revision.fromJson(e as Map<String, dynamic>))
           .toList();
-      final ids = incoming.map((e) => e.id).toSet();
+      final ids = <String>{
+        if (response['delta'] == true) ..._remoteIds,
+        ...incoming.map((e) => e.id),
+      };
       await _serial(() async {
         if (session?['token'] != token) return;
         final next = budget.copy();
         next.merge(incoming);
         final at = response['at'] as String;
+        final cursor = response['cursor'] as String?;
+        await _save(budgetId, next, at, remote: ids, cursor: cursor);
+        _cursor = cursor;
         _remoteIds = ids;
-        await _save(budgetId, next, at);
         budget = next;
         syncedAt = at;
         notifyListeners();
@@ -220,7 +233,13 @@ class Repository extends ChangeNotifier {
     }
   }
 
-  Future<void> _save(String id, Budget next, String? at) async {
+  Future<void> _save(
+    String id,
+    Budget next,
+    String? at, {
+    Set<String>? remote,
+    String? cursor,
+  }) async {
     final file = _file(id), temporary = File('${_file(id).path}.tmp');
     await directory.create(recursive: true);
     await temporary.writeAsString(
@@ -228,7 +247,8 @@ class Repository extends ChangeNotifier {
         'version': 1,
         'events': next.toJson(),
         'syncedAt': at,
-        'remoteIds': _remoteIds.toList(),
+        'remoteIds': (remote ?? _remoteIds).toList(),
+        'cursor': remote == null ? _cursor : cursor,
       }),
       flush: true,
     );
