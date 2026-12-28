@@ -2,12 +2,19 @@ part of 'budget.dart';
 
 extension SpendingPlan on Budget {
   // День поступления не включаем, до зачисления деньги не считаем.
-  ({int days, int total, int daily})? allowance(DateTime today, {int cost = 0, Purchase? capacity}) {
+  ({int days, int total, int daily})? allowance(
+    DateTime today, {
+    int cost = 0,
+    Purchase? capacity,
+  }) {
     final result = capacity ?? spendingCapacity(today);
     if (result.available == null || result.horizon == null) return null;
     final end = parseDate(result.horizon!);
-    final days = DateTime.utc(end.year, end.month, end.day)
-        .difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+    final days = DateTime.utc(
+      end.year,
+      end.month,
+      end.day,
+    ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
     if (days <= 0) return null;
     final total = max(0, result.available! - cost);
     return (days: days, total: total, daily: total ~/ days);
@@ -112,5 +119,4 @@ extension SpendingPlan on Budget {
     }
     return Purchase(low, dateKey(horizon), reasons, reasons.isEmpty, fresh);
   }
-
 }

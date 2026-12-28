@@ -106,7 +106,11 @@ class BudgetDashboard extends StatelessWidget {
                   label: const Text('Добавить счёт'),
                 ),
                 if (onSetup != null)
-                  TextButton.icon(icon: const Icon(Icons.checklist), label: const Text('Настроить бюджет по шагам'), onPressed: onSetup),
+                  TextButton.icon(
+                    icon: const Icon(Icons.checklist),
+                    label: const Text('Настроить бюджет по шагам'),
+                    onPressed: onSetup,
+                  ),
                 const Divider(height: 1),
                 const SignalLabel(
                   'Прогноз расходов',
@@ -193,7 +197,8 @@ class BudgetDashboard extends StatelessWidget {
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
-              if (budget.allowance(now, capacity: capacity) case final limit?) ...[
+              if (budget.allowance(now, capacity: capacity)
+                  case final limit?) ...[
                 TextButton.icon(
                   icon: const Icon(Icons.info_outline, size: 16),
                   label: Text('На сегодня · ${dashboardMoney(limit.daily)}'),
@@ -202,13 +207,30 @@ class BudgetDashboard extends StatelessWidget {
                     builder: (context) => AlertDialog(
                       title: const Text('Как рассчитана сумма'),
                       scrollable: true,
-                      content: Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 10, children: [
-                    Text('На повседневных счетах ${dashboardMoney(budget.everydayTotal)}'),
-                    Text('Платежи, цели и подушка −${dashboardMoney(budget.reserved(now))}'),
-                    Text('Остаток плана на месяц ${dashboardMoney(budget.remaining(monthKey(now)))}'),
-                    Text('С учётом расходов до дохода доступно ${dashboardMoney(limit.total)}. Делим на ${limit.days} дн. с сегодняшнего дня, округляем вниз до копеек. Лимиты категорий проверяются отдельно.'),
-                      ]),
-                      actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('Закрыть'))],
+                      content: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 10,
+                        children: [
+                          Text(
+                            'На повседневных счетах ${dashboardMoney(budget.everydayTotal)}',
+                          ),
+                          Text(
+                            'Платежи, цели и подушка −${dashboardMoney(budget.reserved(now))}',
+                          ),
+                          Text(
+                            'Остаток плана на месяц ${dashboardMoney(budget.remaining(monthKey(now)))}',
+                          ),
+                          Text(
+                            'С учётом расходов до дохода доступно ${dashboardMoney(limit.total)}. Делим на ${limit.days} дн. с сегодняшнего дня, округляем вниз до копеек. Лимиты категорий проверяются отдельно.',
+                          ),
+                        ],
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: const Text('Закрыть'),
+                        ),
+                      ],
                     ),
                   ),
                 ),

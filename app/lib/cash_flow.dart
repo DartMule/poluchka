@@ -17,8 +17,9 @@ class CashDay {
     this.outgoing,
     this.balance,
     this.available,
-    this.reasons, [this.payment = 0]
-  );
+    this.reasons, [
+    this.payment = 0,
+  ]);
 }
 
 class CashForecast {
@@ -41,7 +42,10 @@ extension CashPlanning on Budget {
     int delayDays = 0,
   }) {
     if (!forecastScenarios.containsKey(scenario) ||
-        delayDays < 0 || delayDays > 31 || extraCost < 0 || extraCost > maxMoney ||
+        delayDays < 0 ||
+        delayDays > 31 ||
+        extraCost < 0 ||
+        extraCost > maxMoney ||
         purchaseCost < 0 ||
         purchaseCost > maxMoney) {
       throw const FormatException('Проверьте сценарий и стоимость покупки');
@@ -63,12 +67,14 @@ extension CashPlanning on Budget {
       problems.add('Разрешите конфликты и пересечение резервов');
     }
     final next = nextIncome(start);
-    final dates = <String,String>{};
+    final dates = <String, String>{};
     String effective(Revision e) {
       final original = e.data['date'] as String;
       return dates[e.entity] = next != null && dateKey(next) == original
-        ? dateKey(DateTime(next.year, next.month, next.day + delayDays)) : original;
+          ? dateKey(DateTime(next.year, next.month, next.day + delayDays))
+          : original;
     }
+
     final incomes = expectations
         .where(
           (e) =>
@@ -110,7 +116,8 @@ extension CashPlanning on Budget {
     ) {
       final key = dateKey(date),
           reasons = <String>[
-            if (date == start && extraCost > 0) 'Дополнительно сегодня сверх плана ${rub(extraCost)}',
+            if (date == start && extraCost > 0)
+              'Дополнительно сегодня сверх плана ${rub(extraCost)}',
             if (date == start && purchaseCost > 0)
               'Покупка сегодня ${rub(purchaseCost)}; месячный план уменьшен на ту же сумму',
           ];

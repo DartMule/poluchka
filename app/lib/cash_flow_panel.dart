@@ -97,18 +97,39 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
             FormSelect(
               label: 'Перенести поступления ближайшего дня дохода',
               value: '$delay',
-              items: const {'0': 'Без задержки', '3': 'На 3 дня', '7': 'На неделю', '14': 'На две недели'},
+              items: const {
+                '0': 'Без задержки',
+                '3': 'На 3 дня',
+                '7': 'На неделю',
+                '14': 'На две недели',
+              },
               onChanged: (value) => setState(() => delay = int.parse(value)),
             ),
-            TextField(controller: extra, inputFormatters: const [MoneyInputFormatter()],
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(labelText: 'Сверх плана сегодня, ₽', hintText: 'Например, расходы на отпуск'),
-              onChanged: (_) => setState(() {})),
+            TextField(
+              controller: extra,
+              inputFormatters: const [MoneyInputFormatter()],
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Сверх плана сегодня, ₽',
+                hintText: 'Например, расходы на отпуск',
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
           ],
         ),
         if (delay != 0 || extra.text.isNotEmpty)
-          TextButton.icon(icon: const Icon(Icons.refresh), label: Text('Сбросить сценарий · +$delay дн. · ${extra.text.isEmpty ? 0 : extra.text} ₽'),
-            onPressed: () => setState(() {delay = 0; extra.clear();})),
+          TextButton.icon(
+            icon: const Icon(Icons.refresh),
+            label: Text(
+              'Сбросить сценарий · +$delay дн. · ${extra.text.isEmpty ? 0 : extra.text} ₽',
+            ),
+            onPressed: () => setState(() {
+              delay = 0;
+              extra.clear();
+            }),
+          ),
         FormSelect(
           key: const Key('cash-scenario'),
           label: 'Сценарий премий',
@@ -200,20 +221,27 @@ class _CashFlowPanelState extends State<CashFlowPanel> {
             ),
           ),
           if (expanded)
-            FilterChip(label: const Text('Только поступления, платежи и дефицит'), selected: important, onSelected: (value) => setState(() => important = value)),
+            FilterChip(
+              label: const Text('Только поступления, платежи и дефицит'),
+              selected: important,
+              onSelected: (value) => setState(() => important = value),
+            ),
           if (expanded)
             for (final day in forecast.days)
-              if (!important || day.incoming > 0 || (day.available ?? 0) < 0 || day.payment > 0)
-              DetailRow(
-                key: ValueKey('cash-day:${day.date}'),
-                icon: Icons.event_outlined,
-                title: budgetDate(day.date),
-                value: day.balance == null
-                    ? 'Неизвестно'
-                    : dashboardMoney(day.balance!),
-                details:
-                    'Доступно ${day.available == null ? 'неизвестно' : dashboardMoney(day.available!)}\nПоступит ${dashboardMoney(day.incoming)} · расходы ${dashboardMoney(day.outgoing)}\n${day.reasons.join('\n')}',
-              ),
+              if (!important ||
+                  day.incoming > 0 ||
+                  (day.available ?? 0) < 0 ||
+                  day.payment > 0)
+                DetailRow(
+                  key: ValueKey('cash-day:${day.date}'),
+                  icon: Icons.event_outlined,
+                  title: budgetDate(day.date),
+                  value: day.balance == null
+                      ? 'Неизвестно'
+                      : dashboardMoney(day.balance!),
+                  details:
+                      'Доступно ${day.available == null ? 'неизвестно' : dashboardMoney(day.available!)}\nПоступит ${dashboardMoney(day.incoming)} · расходы ${dashboardMoney(day.outgoing)}\n${day.reasons.join('\n')}',
+                ),
         ],
       ],
     );

@@ -1,7 +1,12 @@
 import 'dart:convert';
 import 'budget.dart';
 
-typedef StatementRow = ({String date, int amount, String category, String note});
+typedef StatementRow = ({
+  String date,
+  int amount,
+  String category,
+  String note,
+});
 
 List<String> _fields(String line, String separator) {
   final fields = <String>[];
@@ -42,18 +47,30 @@ List<StatementRow> parseStatement(String csv) {
   }
   final sep = lines.first.contains(';') ? ';' : ',';
   final header = _fields(lines.first.toLowerCase(), sep);
-  if (!header.contains('дата') || !header.contains('сумма') ||
+  if (!header.contains('дата') ||
+      !header.contains('сумма') ||
       header.toSet().length != header.length ||
-      header.any((key) => !const ['дата','сумма','категория','описание','валюта'].contains(key))) {
-    throw const FormatException('Нужны Дата и Сумма. Допустимы Категория, Описание и Валюта.');
+      header.any(
+        (key) => !const [
+          'дата',
+          'сумма',
+          'категория',
+          'описание',
+          'валюта',
+        ].contains(key),
+      )) {
+    throw const FormatException(
+      'Нужны Дата и Сумма. Допустимы Категория, Описание и Валюта.',
+    );
   }
   final rows = <StatementRow>[];
   for (final (i, line) in lines.skip(1).indexed) {
     try {
       final values = _fields(line, sep);
-      if (values.length != header.length) throw const FormatException('Проверьте столбцы');
+      if (values.length != header.length)
+        throw const FormatException('Проверьте столбцы');
       final d = Map.fromIterables(header, values);
-      if (!['RUB','RUR','₽'].contains(d['валюта']?.toUpperCase() ?? 'RUB')) {
+      if (!['RUB', 'RUR', '₽'].contains(d['валюта']?.toUpperCase() ?? 'RUB')) {
         throw const FormatException('Допустимы только рубли');
       }
       final date = d['дата']!.split('.').reversed.join('-');
@@ -61,23 +78,39 @@ List<StatementRow> parseStatement(String csv) {
       final amount = money(d['сумма']!.replaceFirst(RegExp(r'^\+(?=\d)'), ''));
       final category = d['категория'] ?? '';
       final note = d['описание'] ?? '';
-      if (amount == 0 || amount.abs() > maxMoney || utf8.encode(category).length > 4000 || utf8.encode(note).length > 4000) {
+      if (amount == 0 ||
+          amount.abs() > maxMoney ||
+          utf8.encode(category).length > 4000 ||
+          utf8.encode(note).length > 4000) {
         throw const FormatException('Проверьте сумму и длину текста');
       }
-      rows.add((date: date, amount: amount, category: category.isEmpty ? 'Без категории' : category, note: note));
+      rows.add((
+        date: date,
+        amount: amount,
+        category: category.isEmpty ? 'Без категории' : category,
+        note: note,
+      ));
     } on FormatException catch (e) {
-      throw FormatException('Строка ${i+2}. ${e.message}');
+      throw FormatException('Строка ${i + 2}. ${e.message}');
     }
   }
   return rows;
 }
 
 // Совпадения не проводим повторно, даже если изменились категория или описание.
-List<StatementRow> newRows(Budget b, String account, Iterable<StatementRow> rows) {
+List<StatementRow> newRows(
+  Budget b,
+  String account,
+  Iterable<StatementRow> rows,
+) {
   final seen = {
     for (final op in b.records('operation'))
-      if (op.data['account'] == account && ['expense', 'income'].contains(op.data['type']))
-        (op.data['date'] as String, (op.data['amount'] as int) * (op.data['type'] == 'expense' ? -1 : 1)),
+      if (op.data['account'] == account &&
+          ['expense', 'income'].contains(op.data['type']))
+        (
+          op.data['date'] as String,
+          (op.data['amount'] as int) * (op.data['type'] == 'expense' ? -1 : 1),
+        ),
   };
   return rows.where((r) => seen.add((r.date, r.amount))).toList();
 }
