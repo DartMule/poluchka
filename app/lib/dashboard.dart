@@ -187,6 +187,19 @@ class BudgetDashboard extends StatelessWidget {
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
+              if (budget.allowance(now, capacity: capacity) case final limit?) ...[
+                Text('На сегодня · ${dashboardMoney(limit.daily)}', style: text.titleMedium),
+                SignalDisclosure(
+                  title: const Text('Как рассчитана сумма'),
+                  leading: const Icon(Icons.calculate_outlined, size: 20),
+                  children: [
+                    Text('На повседневных счетах ${dashboardMoney(budget.everydayTotal)}'),
+                    Text('Платежи, цели и подушка −${dashboardMoney(budget.reserved(now))}'),
+                    Text('Остаток плана на месяц ${dashboardMoney(budget.remaining(monthKey(now)))}'),
+                    Text('С учётом расходов до дохода доступно ${dashboardMoney(limit.total)}. Делим на ${limit.days} дн. с сегодняшнего дня, округляем вниз до копеек. Лимиты категорий проверяются отдельно.'),
+                  ],
+                ),
+              ],
               if (capacity.available == null)
                 Text(capacity.reasons.join('. '), style: text.bodySmall),
               if (!capacity.fresh && capacity.available != null)

@@ -1842,6 +1842,8 @@ class _PurchasePanelState extends State<PurchasePanel> {
                     value: dashboardMoney(r.available!),
                     emphasized: true,
                   ),
+                if (r.allowed && b.allowance(now) != null)
+                  PurchaseImpact(budget: b, today: now, cost: money(amount.text)),
                 if (r.horizon != null)
                   Text(
                     'До дохода ${budgetDate(r.horizon!)}',
@@ -1910,6 +1912,23 @@ class _PurchasePanelState extends State<PurchasePanel> {
         ],
       ),
     );
+  }
+}
+
+class PurchaseImpact extends StatelessWidget {
+  final Budget budget;
+  final DateTime today;
+  final int cost;
+  const PurchaseImpact({super.key, required this.budget, required this.today, required this.cost});
+
+  @override
+  Widget build(BuildContext context) {
+    final capacity = budget.spendingCapacity(today);
+    final before = budget.allowance(today, capacity: capacity)!;
+    final after = budget.allowance(today, capacity: capacity, cost: cost)!;
+    return Text('После покупки до дохода останется ${dashboardMoney(after.total)}. '
+      'В день: ${dashboardMoney(before.daily)} → ${dashboardMoney(after.daily)}. '
+      'Резервы сохранены.');
   }
 }
 
