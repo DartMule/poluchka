@@ -43,7 +43,7 @@ class _QuickExpensesState extends State<QuickExpenses> {
       });
       if (mounted) widget.onSaved(saved);
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text(
@@ -51,6 +51,7 @@ class _QuickExpensesState extends State<QuickExpenses> {
             ),
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -59,6 +60,10 @@ class _QuickExpensesState extends State<QuickExpenses> {
   @override
   Widget build(BuildContext context) {
     final b = repo.budget;
+    final heads = b.heads;
+    final accounts = {
+      for (final a in b.everydayAccounts) a.entity: a.accountLabel,
+    };
     final seen = <String>{};
     final expenses = b
         .records('operation')
@@ -67,14 +72,14 @@ class _QuickExpensesState extends State<QuickExpenses> {
           (op) =>
               op.data['type'] == 'expense' &&
               op.data['payment'] == null &&
-              b.heads[op.entity]?.length == 1 &&
-              b.everydayAccounts.any((a) => a.entity == op.data['account']),
+              heads[op.entity]?.length == 1 &&
+              accounts.containsKey(op.data['account']),
         )
         .toList();
     String title(Revision op) {
       final d = op.data;
       final name = (d['note'] as String?)?.trim();
-      return '${name == null || name.isEmpty ? d['category'] : name} · ${dashboardMoney(d['amount'] as int)} · ${b.record(d['account'] as String).accountLabel}';
+      return '${name == null || name.isEmpty ? d['category'] : name} · ${dashboardMoney(d['amount'] as int)} · ${accounts[d['account']]}';
     }
 
     final pinned = expenses.where((op) => repo.favorite(op.entity)).toList();
@@ -129,12 +134,13 @@ class _QuickExpensesState extends State<QuickExpenses> {
             try {
               await repo.toggleFavorite(id);
             } catch (_) {
-              if (context.mounted)
+              if (context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Не удалось сохранить избранное'),
                   ),
                 );
+              }
             }
           },
         ),

@@ -468,7 +468,7 @@ class BudgetDashboard extends StatelessWidget {
                 title: 'Последние операции',
                 onAll: () => onNavigate(1),
               ),
-              if (quickExpenses != null) quickExpenses!,
+              ?quickExpenses,
               if (recent.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 12),
