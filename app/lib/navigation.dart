@@ -21,8 +21,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver, _SyncState {
     listenable: widget.repository,
     builder: (context, _) {
       final repo = widget.repository;
-      if (!repo.signedIn)
+      if (!repo.signedIn) {
         return LoginPage(repository: repo, error: widget.initialError);
+      }
       final problem = status != null;
       final pending = repo.hasPendingChanges;
       final icon = problem
@@ -145,6 +146,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver, _SyncState {
                   if (!mounted || page == null) return;
                   if (page == -1) {
                     await repo.logout();
+                    if (mounted) {
+                      setState(() {
+                        status = null;
+                        retryAt = null;
+                        failures = 0;
+                        selected = 0;
+                      });
+                    }
                   } else {
                     setState(() => selected = page);
                   }
@@ -157,6 +166,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver, _SyncState {
                 onSelected: (page) async {
                   if (page == -1) {
                     await repo.logout();
+                    if (mounted) {
+                      setState(() {
+                        status = null;
+                        retryAt = null;
+                        failures = 0;
+                        selected = 0;
+                      });
+                    }
                   } else {
                     setState(() => selected = page);
                   }

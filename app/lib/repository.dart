@@ -172,13 +172,22 @@ class Repository extends ChangeNotifier {
           .toList(),
     );
     final at = response['at'] as String;
-    _cursor = response['cursor'] as String?;
-    _remoteIds = (response['events'] as List)
+    final cursor = response['cursor'] as String?;
+    final ids = (response['events'] as List)
         .map((e) => e['id'] as String)
         .toSet();
-    await _save(id, next, at, favorites: favorites);
+    await _save(
+      id,
+      next,
+      at,
+      favorites: favorites,
+      remote: ids,
+      cursor: cursor,
+    );
     final newSession = <String, dynamic>{...auth, 'server': server};
     await credentials.write(key: _key, value: jsonEncode(newSession));
+    _cursor = cursor;
+    _remoteIds = ids;
     _favorites = favorites;
     session = newSession;
     budget = next;
