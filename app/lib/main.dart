@@ -149,10 +149,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool syncing = false;
   String? status;
   Timer? timer;
+  int failures = 0;
+  DateTime? retryAt;
   @override
   void initState() {
     super.initState();
-    status = widget.initialError;
+
     WidgetsBinding.instance.addObserver(this);
     timer = Timer.periodic(
       const Duration(seconds: 30),
@@ -175,16 +177,20 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> sync({bool silent = false}) async {
     if (syncing || !widget.repository.signedIn) return;
+    if (silent && retryAt?.isAfter(DateTime.now()) == true) return;
+    final token = widget.repository.session?['token'];
     setState(() => syncing = true);
     try {
       await widget.repository.sync();
-      if (mounted) setState(() => status = 'Синхронизировано');
+      if (!mounted || token != widget.repository.session?['token']) return;
+      failures = 0;
+      retryAt = null;
+      status = null;
     } catch (e) {
-      if (mounted) {
-        setState(
-          () => status = 'Изменения сохранены на устройстве. ${e.toString()}',
-        );
-      }
+      if (!mounted || token != widget.repository.session?['token']) return;
+      retryAt = DateTime.now().add(Duration(seconds: 30 << failures));
+      if (failures < 4) failures++;
+      status = e is FormatException ? e.message : 'Нет связи с сервером';
     } finally {
       if (mounted) setState(() => syncing = false);
     }
@@ -195,7 +201,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     listenable: widget.repository,
     builder: (context, _) {
       final repo = widget.repository;
-      if (!repo.signedIn) return LoginPage(repository: repo, error: status);
+      if (!repo.signedIn) return LoginPage(repository: repo, error: widget.initialError);
+      final problem = status != null;
+      final pending = repo.hasPendingChanges;
+      final icon = problem ? Icons.cloud_off_outlined : pending ? Icons.cloud_upload_outlined : Icons.check_circle_outline;
       final original =
           SignalScreen.maybeOf(context)?.style.mode == SignalMode.original;
       final accent = Theme.of(context).colorScheme.primary;
@@ -254,27 +263,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             const AppearanceButton(),
             IconButton(
               key: const Key('sync-status'),
-              tooltip: syncing ? 'Синхронизация' : status ?? 'Синхронизировать',
+              tooltip: syncing ? 'Синхронизация' : problem ? 'Повторить синхронизацию' : pending ? 'Сохранено на устройстве. Отправить изменения' : 'Синхронизировано',
               onPressed: syncing ? null : () => sync(),
               icon: syncing
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : original
-                  ? SignalKeyIcon(
-                      status == 'Синхронизировано'
-                          ? Icons.done_all
-                          : Icons.sync,
-                      active: status == 'Синхронизировано',
-                    )
-                  : Icon(
-                      status == 'Синхронизировано'
-                          ? Icons.check_circle_outline
-                          : Icons.sync,
-                      size: 20,
-                    ),
+                  ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : original ? SignalKeyIcon(icon, active: !problem && !pending) : Icon(icon, size: 20),
             ),
             if (original)
               IconButton(
@@ -370,14 +363,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 Expanded(
                   child: Column(
                     children: [
-                      if (status != null && status != 'Синхронизировано')
+                      if (problem)
                         Padding(
                           padding: const EdgeInsets.symmetric(
                             horizontal: 24,
                             vertical: 8,
                           ),
                           child: Text(
-                            status!,
+                            'Ошибка синхронизации. $status. Нажмите на облако, чтобы повторить.',
                             key: const Key('sync-message'),
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
